@@ -1,0 +1,20 @@
+namespace GerenciamentoMecanicaPagamento.Application;
+
+public interface IPaymentProvider
+{
+    Task<ProviderOrder> CreateAsync(ProviderChargeRequest request, CancellationToken cancellationToken);
+    Task<ProviderOrder> GetAsync(string resourceId, CancellationToken cancellationToken);
+}
+
+public sealed record ProviderChargeRequest(Guid ChargeId, decimal Amount, string Currency)
+{
+    public string ExternalReference => ChargeId.ToString("D");
+    public string IdempotencyKey => ExternalReference;
+}
+
+public sealed record ProviderOrder(string ResourceId, string ExternalReference, string Status,
+    decimal TotalAmount, decimal? PaidAmount, string Currency,
+    IReadOnlyList<ProviderTransaction> Transactions, string? QrData = null, DateTimeOffset? ExpiresAt = null);
+
+public sealed record ProviderTransaction(string PaymentId, string Status, decimal Amount, string Currency,
+    string? StatusDetail = null, string? Method = null, DateTimeOffset? ApprovedAt = null);
