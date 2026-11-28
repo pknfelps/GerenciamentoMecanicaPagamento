@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/GerenciamentoMecanicaPagamento/GerenciamentoMecanicaPagamento.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/GerenciamentoMecanicaPagamento.Tests/GerenciamentoMecanicaPagamento.Tests.csproj" />
+  </Folder>
+</Solution>

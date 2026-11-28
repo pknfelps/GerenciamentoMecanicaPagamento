@@ -1,0 +1,12 @@
+# .NET
+[Bb]in/
+[Oo]bj/
+artifacts/
+TestResults/
+
+# Arquivos locais
+.vs/
+*.suo
+*.user
+.env
+appsettings.Local.json
