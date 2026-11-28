@@ -22,6 +22,12 @@ O reenvio de uma emissão com a mesma versão e o mesmo bloqueio recupera a prop
 
 Os adaptadores DynamoDB, HTTP, SQS e Mercado Pago seguem nas REQ-02, REQ-03 e REQ-04.
 
+## Armazenamento DynamoDB
+
+O Terraform em `terraform/` define cinco tabelas por ambiente. O índice `ChargesByOrder` lista o histórico de cobranças por `order_id` e `created_at`. Grave `created_at` em UTC ISO 8601, com formato e precisão uniformes, para preservar a ordem cronológica. A cobrança vigente vem de `OrderChargeState` pela chave `order_id`.
+
+Cada ambiente usa seu backend. Depois do provisionamento, `terraform -chdir=terraform output -json dynamodb_environment` fornece os nomes das tabelas, do índice e da região para a configuração do workload. No EKS, o workload usa a ServiceAccount `pagamento` no namespace `pagamento` com a associação de Pod Identity da Infraestrutura.
+
 ## Build e execução local
 
 Com o SDK .NET 10, execute na raiz do repositório.
