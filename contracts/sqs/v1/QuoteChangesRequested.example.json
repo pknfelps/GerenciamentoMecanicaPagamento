@@ -1,0 +1,9 @@
+{
+  "message_id": "00000010-1111-4111-8111-111111111111",
+  "message_type": "QuoteChangesRequested",
+  "schema_version": 1,
+  "order_id": "21212121-2121-4121-8121-212121212121",
+  "quote_version": 2,
+  "decided_at": "2026-11-29T13:20:00Z",
+  "lock_operation_id": "31313131-3131-4131-8131-313131313131"
+}

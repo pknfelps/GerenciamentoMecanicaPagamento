@@ -1,0 +1,9 @@
+{
+  "message_id": "00000011-1111-4111-8111-111111111111",
+  "message_type": "PaymentConfirmed",
+  "schema_version": 1,
+  "order_id": "21212121-2121-4121-8121-212121212121",
+  "quote_version": 2,
+  "charge_id": "41414141-4141-4141-8141-414141414141",
+  "confirmed_at": "2026-11-29T14:30:00Z"
+}
