@@ -36,6 +36,8 @@ A emissão e a decisão gravam suas mensagens pendentes na mesma transação do 
 
 Uma quitação válida registra a tentativa, marca a cobrança vigente como paga e grava `PaymentConfirmed` em `IntegrationEvents` na mesma transação. O crédito de uma cobrança substituída ou uma tentativa adicional fica em `REVIEW_REQUIRED`. A devolução manual guarda uma operação por cobrança e só é admitida quando o crédito excedente e a quitação original pertencem a orders distintas do provedor.
 
+`IntegrationEvents` também registra os avisos do provedor por `event_key`. Uma gravação condicional preserva o primeiro recebimento. O token e o prazo da tentativa controlam a aquisição, a conclusão e a retomada. Quando um aviso altera cobrança ou tentativa, o serviço grava a conclusão ou a falha do aviso na mesma transação dos efeitos financeiros.
+
 ## Build e execução local
 
 Com o SDK .NET 10, execute na raiz do repositório.

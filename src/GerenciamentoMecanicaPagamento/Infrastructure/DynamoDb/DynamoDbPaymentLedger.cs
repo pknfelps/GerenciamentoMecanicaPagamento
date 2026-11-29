@@ -11,7 +11,7 @@ namespace GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb;
 internal sealed record PaymentTables(string Charges, string OrderChargeState, string Payments, string Events, string ChargesByOrder);
 
 internal sealed partial class DynamoDbPaymentLedger(IAmazonDynamoDB client, IQuoteStore quotes, TimeProvider clock,
-    PaymentTables tables) : IPaymentLedger
+    PaymentTables tables) : IPaymentLedger, IPaymentNotificationLedger
 {
     private const int MaxAttempts = 4;
     private const string ProviderName = "mercado-pago";
@@ -147,24 +147,32 @@ internal sealed partial class DynamoDbPaymentLedger(IAmazonDynamoDB client, IQuo
             var stored = await LoadChargeAsync(chargeId, cancellationToken);
             if (stored is not { } charge || !CanApply(charge.Value, outcome))
                 return null;
-            if (charge.Value.Status == outcome.Status &&
-                (outcome.Status != ChargeStatus.Creating || charge.Value.Provider.ResourceId is not null))
+            var update = ApplyChargeOutcome(charge.Value, outcome);
+            if (ReferenceEquals(update, charge.Value))
                 return charge.Value;
 
-            var update = charge.Value with
-            {
-                Status = outcome.Status,
-                UpdatedAt = clock.GetUtcNow(),
-                Provider = charge.Value.Provider with { ResourceId = outcome.ResourceId ?? charge.Value.Provider.ResourceId },
-                QrData = outcome.QrData ?? charge.Value.QrData,
-                ExpiresAt = outcome.ExpiresAt ?? charge.Value.ExpiresAt,
-                CreationFailureCode = outcome.FailureCode
-            };
             if (await SaveChargeAsync(update, charge.Revision, cancellationToken))
                 return update;
         }
 
         throw ConcurrentChange();
+    }
+
+    private Charge ApplyChargeOutcome(Charge charge, ChargeProviderOutcome outcome)
+    {
+        if (charge.Status == outcome.Status &&
+            (outcome.Status != ChargeStatus.Creating || charge.Provider.ResourceId is not null))
+            return charge;
+
+        return charge with
+        {
+            Status = outcome.Status,
+            UpdatedAt = clock.GetUtcNow(),
+            Provider = charge.Provider with { ResourceId = outcome.ResourceId ?? charge.Provider.ResourceId },
+            QrData = outcome.QrData ?? charge.QrData,
+            ExpiresAt = outcome.ExpiresAt ?? charge.ExpiresAt,
+            CreationFailureCode = outcome.FailureCode
+        };
     }
 
     private static bool CanApply(Charge current, ChargeProviderOutcome outcome)

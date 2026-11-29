@@ -10,8 +10,7 @@ internal sealed partial class DynamoDbPaymentLedger
     public async Task<Payment?> RecordAttemptAsync(Guid chargeId, string providerResourceId, ProviderTransaction attempt,
         PaymentStatus status, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(attempt.PaymentId) || string.IsNullOrWhiteSpace(providerResourceId) ||
-            status is not (PaymentStatus.Pending or PaymentStatus.Rejected or PaymentStatus.Expired or PaymentStatus.Cancelled))
+        if (string.IsNullOrWhiteSpace(providerResourceId) || !IsNonCreditAttempt(attempt, status))
             return null;
 
         for (var retry = 0; retry < MaxAttempts; retry++)
@@ -21,7 +20,7 @@ internal sealed partial class DynamoDbPaymentLedger
                 return null;
 
             var existing = await LoadPaymentAsync(chargeId, attempt.PaymentId, cancellationToken);
-            if (existing is { } prior && (prior.Value.Status != PaymentStatus.Pending || status == PaymentStatus.Pending))
+            if (existing is { } prior && !ShouldRecordAttempt(prior.Value, status))
                 return prior.Value;
 
             var payment = BuildPayment(charge.Value, attempt, status, existing?.Value);
@@ -32,8 +31,23 @@ internal sealed partial class DynamoDbPaymentLedger
         throw ConcurrentChange();
     }
 
-    public async Task<Payment?> RecordCreditAsync(Guid chargeId, ProviderOrder order, string providerPaymentId,
-        bool orderAwaitingPayment, CancellationToken cancellationToken = default)
+    private static bool IsNonCreditAttempt(ProviderTransaction attempt, PaymentStatus status) =>
+        !string.IsNullOrWhiteSpace(attempt.PaymentId) &&
+        status is (PaymentStatus.Pending or PaymentStatus.Rejected or PaymentStatus.Expired or PaymentStatus.Cancelled);
+
+    private static bool ShouldRecordAttempt(Payment? existing, PaymentStatus status) =>
+        existing is null || existing.Status == PaymentStatus.Pending && status != PaymentStatus.Pending;
+
+    public Task<Payment?> RecordCreditAsync(Guid chargeId, ProviderOrder order, string providerPaymentId,
+        bool orderAwaitingPayment, CancellationToken cancellationToken = default) =>
+        RecordCreditCoreAsync(null, chargeId, order, providerPaymentId, orderAwaitingPayment, cancellationToken);
+
+    public Task<Payment?> RecordCreditAsync(NotificationLease lease, Guid chargeId, ProviderOrder order, string providerPaymentId,
+        bool orderAwaitingPayment, CancellationToken cancellationToken = default) =>
+        RecordCreditCoreAsync(lease, chargeId, order, providerPaymentId, orderAwaitingPayment, cancellationToken);
+
+    private async Task<Payment?> RecordCreditCoreAsync(NotificationLease? lease, Guid chargeId, ProviderOrder order,
+        string providerPaymentId, bool orderAwaitingPayment, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(order.ResourceId) || string.IsNullOrWhiteSpace(providerPaymentId) ||
             !Guid.TryParse(order.ExternalReference, out var referencedChargeId) || chargeId != referencedChargeId ||
@@ -52,7 +66,17 @@ internal sealed partial class DynamoDbPaymentLedger
 
             var existing = await LoadPaymentAsync(chargeId, credit.PaymentId, cancellationToken);
             if (existing?.Value is { Status: PaymentStatus.Approved or PaymentStatus.ReviewRequired or PaymentStatus.Refunded } prior)
-                return prior;
+            {
+                if (lease is null)
+                    return prior;
+                var replay = await CommitObservationAsync([CheckCharge(charge)], lease, charge.Value, cancellationToken,
+                    NotificationError(charge.Value, order, credit, prior.ReviewReason));
+                if (replay == ObservationWrite.Committed)
+                    return prior;
+                if (replay == ObservationWrite.LeaseLost)
+                    return null;
+                continue;
+            }
 
             var state = await LoadStateAsync(charge.Value.OrderId, cancellationToken) ??
                 throw new InvalidOperationException("A OS da cobrança não tem um registro de cobrança vigente.");
@@ -63,8 +87,12 @@ internal sealed partial class DynamoDbPaymentLedger
             var save = PutPayment(payment, existing?.Revision);
             if (reason is not null)
             {
-                if (await CommitAsync([guard, CheckCharge(charge), save], cancellationToken))
+                var review = await CommitObservationAsync([guard, CheckCharge(charge), save], lease, charge.Value,
+                    cancellationToken, NotificationError(charge.Value, order, credit, reason));
+                if (review == ObservationWrite.Committed)
                     return payment;
+                if (review == ObservationWrite.LeaseLost)
+                    return null;
                 continue;
             }
 
@@ -75,13 +103,24 @@ internal sealed partial class DynamoDbPaymentLedger
                 ConfirmedPaymentId = payment.ProviderPaymentId,
                 UpdatedAt = payment.UpdatedAt
             };
-            if (await CommitAsync([guard, PutCharge(paid, charge.Revision), save, PaymentConfirmed(paid)],
-                cancellationToken, includesOutbox: true))
+            var confirmed = await CommitObservationAsync([guard, PutCharge(paid, charge.Revision), save], lease,
+                paid, cancellationToken, outbox: PaymentConfirmed(paid));
+            if (confirmed == ObservationWrite.Committed)
                 return payment;
+            if (confirmed == ObservationWrite.LeaseLost)
+                return null;
         }
 
         throw ConcurrentChange();
     }
+
+    private static string? NotificationError(Charge charge, ProviderOrder order, ProviderTransaction credit, string? reviewReason) =>
+        reviewReason == "amount_or_currency_mismatch" || !MatchesAmountAndCurrency(charge, order, credit)
+            ? "amount_or_currency_mismatch" : null;
+
+    private static bool MatchesAmountAndCurrency(Charge charge, ProviderOrder order, ProviderTransaction credit) =>
+        charge.Amount == order.TotalAmount && charge.Amount == order.PaidAmount && charge.Amount == credit.Amount &&
+        charge.Currency == order.Currency && charge.Currency == credit.Currency;
 
     private Payment BuildPayment(Charge charge, ProviderTransaction attempt, PaymentStatus status, Payment? existing, string? reason = null)
     {
@@ -97,8 +136,7 @@ internal sealed partial class DynamoDbPaymentLedger
             return "charge_replaced";
         if (charge.ConfirmedPaymentId is not null)
             return "additional_credit";
-        if (charge.Amount != order.TotalAmount || charge.Amount != order.PaidAmount || charge.Amount != credit.Amount ||
-            charge.Currency != order.Currency || charge.Currency != credit.Currency)
+        if (!MatchesAmountAndCurrency(charge, order, credit))
             return "amount_or_currency_mismatch";
         if (!awaiting)
             return "order_not_awaiting_payment";
@@ -158,8 +196,16 @@ internal sealed partial class DynamoDbPaymentLedger
         throw ConcurrentChange();
     }
 
-    public async Task<Charge?> ConfirmRefundAsync(Guid chargeId, Guid operationId, string providerResourceId,
-        string refundId, decimal amount, CancellationToken cancellationToken = default)
+    public Task<Charge?> ConfirmRefundAsync(Guid chargeId, Guid operationId, string providerResourceId,
+        string refundId, decimal amount, CancellationToken cancellationToken = default) =>
+        ConfirmRefundCoreAsync(null, chargeId, operationId, providerResourceId, refundId, amount, cancellationToken);
+
+    public Task<Charge?> ConfirmRefundAsync(NotificationLease lease, Guid chargeId, Guid operationId, string providerResourceId,
+        string refundId, decimal amount, CancellationToken cancellationToken = default) =>
+        ConfirmRefundCoreAsync(lease, chargeId, operationId, providerResourceId, refundId, amount, cancellationToken);
+
+    private async Task<Charge?> ConfirmRefundCoreAsync(NotificationLease? lease, Guid chargeId, Guid operationId,
+        string providerResourceId, string refundId, decimal amount, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(providerResourceId) || string.IsNullOrWhiteSpace(refundId))
             return null;
@@ -171,7 +217,18 @@ internal sealed partial class DynamoDbPaymentLedger
                 charge.Value.Provider.ResourceId != providerResourceId || refund.Amount != amount)
                 return null;
             if (refund.ProviderRefundId is not null)
-                return refund.ProviderRefundId == refundId ? charge.Value : null;
+            {
+                if (refund.ProviderRefundId != refundId)
+                    return null;
+                if (lease is null)
+                    return charge.Value;
+                var replay = await CommitObservationAsync([CheckCharge(charge)], lease, charge.Value, cancellationToken);
+                if (replay == ObservationWrite.Committed)
+                    return charge.Value;
+                if (replay == ObservationWrite.LeaseLost)
+                    return null;
+                continue;
+            }
 
             var payment = await LoadPaymentAsync(chargeId, refund.ProviderPaymentId, cancellationToken);
             if (payment is not { } excess || excess.Value.Status != PaymentStatus.ReviewRequired)
@@ -185,8 +242,12 @@ internal sealed partial class DynamoDbPaymentLedger
                 Refund = refund with { ProviderRefundId = refundId, ConfirmedAt = now }
             };
             var refunded = excess.Value with { Status = PaymentStatus.Refunded, UpdatedAt = now, VerifiedAt = now };
-            if (await CommitAsync([PutCharge(update, charge.Revision), PutPayment(refunded, excess.Revision)], cancellationToken))
+            var result = await CommitObservationAsync([PutCharge(update, charge.Revision), PutPayment(refunded, excess.Revision)],
+                lease, update, cancellationToken);
+            if (result == ObservationWrite.Committed)
                 return update;
+            if (result == ObservationWrite.LeaseLost)
+                return null;
         }
 
         throw ConcurrentChange();

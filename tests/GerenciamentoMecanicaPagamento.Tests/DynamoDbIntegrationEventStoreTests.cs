@@ -1,0 +1,356 @@
+using Amazon.DynamoDBv2.Model;
+using GerenciamentoMecanicaPagamento.Application;
+using GerenciamentoMecanicaPagamento.Domain;
+using GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb;
+
+namespace GerenciamentoMecanicaPagamento.Tests;
+
+public sealed class DynamoDbIntegrationEventStoreTests : DynamoDbLocalTests
+{
+    private static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(1);
+    private readonly TestClock clock = new();
+    private IIntegrationEventStore events = null!;
+    private IQuoteStore quotes = null!;
+    private IPaymentLedger ledger = null!;
+    private IPaymentNotificationLedger notifications = null!;
+
+    [OneTimeSetUp]
+    public void BuildStores()
+    {
+        events = new DynamoDbIntegrationEventStore(Client, EventsTable, clock);
+        quotes = new DynamoDbQuoteStore(Client, QuotesTable, EventsTable);
+        var paymentLedger = new DynamoDbPaymentLedger(Client, quotes, clock,
+            new(ChargesTable, OrderChargeStateTable, PaymentsTable, EventsTable, ChargesByOrder));
+        ledger = paymentLedger;
+        notifications = paymentLedger;
+    }
+
+    [Test]
+    public async Task ConcurrentDeliveriesReuseTheFirstNotificationAndPreserveItsLifecycle()
+    {
+        var notification = Notice("resource-1");
+        var results = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => events.RegisterAsync(notification)));
+        var original = results[0];
+        Assert.Multiple(() =>
+        {
+            Assert.That(results, Has.All.EqualTo(original));
+            Assert.That(original.Status, Is.EqualTo(IntegrationEventStatus.Pending));
+            Assert.That(original.ProviderEventId, Is.EqualTo(notification.ProviderEventId));
+            Assert.That(original.AttemptCount, Is.Zero);
+        });
+
+        clock.Advance(LeaseDuration);
+        var processing = (await events.TryAcquireAsync(notification.EventKey, LeaseDuration))!;
+        var duplicate = await events.RegisterAsync(notification with { Action = "changed", ResourceId = "different" });
+        Assert.Multiple(() =>
+        {
+            Assert.That(duplicate, Is.EqualTo(processing));
+            Assert.That(duplicate.ReceivedAt, Is.EqualTo(original.ReceivedAt));
+            Assert.That(duplicate.Action, Is.EqualTo(notification.Action));
+            Assert.That(duplicate.ResourceId, Is.EqualTo(notification.ResourceId));
+        });
+    }
+
+    [Test]
+    public async Task LeaseIsExclusiveAndCannotBeUsedAfterItsDeadlineOrAfterTakeover()
+    {
+        var original = await events.RegisterAsync(Notice("resource-fallback") with { ProviderEventId = null });
+        var candidates = await Task.WhenAll(Enumerable.Range(0, 8)
+            .Select(_ => events.TryAcquireAsync(original.EventKey, LeaseDuration)));
+        var first = candidates.Single(result => result is not null)!;
+        var oldLease = Lease(first);
+        Assert.Multiple(() =>
+        {
+            Assert.That(first.ProviderEventId, Is.Null);
+            Assert.That(first.AttemptCount, Is.EqualTo(1));
+            Assert.That(first.LastAttemptAt, Is.EqualTo(clock.GetUtcNow()));
+            Assert.That(first.LeaseExpiresAt, Is.EqualTo(clock.GetUtcNow() + LeaseDuration));
+        });
+        Assert.That(await events.TryCompleteAsync(oldLease with { ProcessingToken = Guid.NewGuid() }), Is.False);
+
+        clock.Advance(LeaseDuration);
+        Assert.That(await events.TryCompleteAsync(oldLease), Is.False);
+        Assert.That(await events.TryFailAsync(oldLease, "expired", retryable: true), Is.False);
+        var replacement = (await events.TryAcquireAsync(original.EventKey, LeaseDuration))!;
+        Assert.That(replacement.ProcessingToken, Is.Not.EqualTo(oldLease.ProcessingToken));
+        Assert.That(replacement.AttemptCount, Is.EqualTo(2));
+        Assert.That(await events.TryCompleteAsync(oldLease), Is.False);
+        var chargeId = Guid.NewGuid();
+        Assert.That(await events.TryCompleteAsync(Lease(replacement), chargeId), Is.True);
+        var completed = (await events.FindAsync(original.EventKey))!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(completed.Status, Is.EqualTo(IntegrationEventStatus.Processed));
+            Assert.That(completed.ProcessedAt, Is.EqualTo(clock.GetUtcNow()));
+            Assert.That(completed.ChargeId, Is.EqualTo(chargeId));
+            Assert.That(completed.ProcessingToken, Is.Null);
+            Assert.That(completed.LeaseExpiresAt, Is.Null);
+        });
+        Assert.That(await events.TryAcquireAsync(original.EventKey, LeaseDuration, resumeFailed: true), Is.Null);
+    }
+
+    [Test]
+    public async Task RetryAndManualResumePreserveAttemptsAndLastErrorOnTheSameRecord()
+    {
+        var original = await events.RegisterAsync(Notice("resource-2"));
+        var first = (await events.TryAcquireAsync(original.EventKey, LeaseDuration))!;
+        var charge = Guid.NewGuid();
+        Assert.That(await events.TryFailAsync(Lease(first), "provider_timeout", retryable: true, chargeId: charge), Is.True);
+        var pending = (await events.FindAsync(original.EventKey))!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(pending.Status, Is.EqualTo(IntegrationEventStatus.Pending));
+            Assert.That(pending.LastErrorCode, Is.EqualTo("provider_timeout"));
+            Assert.That(pending.ProcessingToken, Is.Null);
+        });
+        clock.Advance(TimeSpan.FromSeconds(10));
+        var next = (await events.TryAcquireAsync(original.EventKey, LeaseDuration))!;
+        Assert.That(await events.TryFailAsync(Lease(next), "provider_unavailable", retryable: false), Is.True);
+        Assert.That(await events.TryAcquireAsync(original.EventKey, LeaseDuration), Is.Null);
+        var manual = (await events.TryAcquireAsync(original.EventKey, LeaseDuration, resumeFailed: true))!;
+        Assert.That(await events.TryCompleteAsync(Lease(manual), Guid.NewGuid()), Is.False);
+        Assert.That(await events.TryCompleteAsync(Lease(manual)), Is.True);
+        var completed = (await events.FindAsync(original.EventKey))!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(completed.AttemptCount, Is.EqualTo(3));
+            Assert.That(completed.LastAttemptAt, Is.EqualTo(clock.GetUtcNow()));
+            Assert.That(completed.LastErrorCode, Is.EqualTo("provider_unavailable"));
+            Assert.That(completed.ChargeId, Is.EqualTo(charge));
+            Assert.That(completed.ReceivedAt, Is.EqualTo(original.ReceivedAt));
+        });
+    }
+
+    [Test]
+    public async Task OutboxRecordsCannotBeClaimedAsProviderNotifications()
+    {
+        const string outboxKey = "outbox#guard";
+        await Client.TransactWriteItemsAsync(new TransactWriteItemsRequest
+        {
+            TransactItems = [DynamoDbOutbox.Pending(EventsTable, outboxKey, "OS", clock.GetUtcNow(), new())]
+        });
+        Assert.ThrowsAsync<ArgumentException>(() => events.RegisterAsync(Notice("test") with { EventKey = outboxKey }));
+        Assert.That(await events.FindAsync(outboxKey), Is.Null);
+        Assert.That(await events.TryAcquireAsync(outboxKey, LeaseDuration, resumeFailed: true), Is.Null);
+        Assert.That(await events.TryCompleteAsync(new(outboxKey, Guid.NewGuid())), Is.False);
+        var stored = await ReadEventItemAsync(outboxKey);
+        Assert.That(stored["record_type"].S, Is.EqualTo("OUTBOX"));
+        Assert.That(stored["status"].S, Is.EqualTo("PENDING"));
+    }
+
+    [Test]
+    public async Task SettlementClosesItsNotificationAndAnotherNoticeCanReplayTheSameCredit()
+    {
+        var charge = await CreateChargeAsync();
+        var order = Credit(charge);
+        var lease = await RegisterAndAcquireAsync(order.ResourceId);
+        var confirmed = await notifications.RecordCreditAsync(lease, charge.ChargeId, order, "payment-1", true);
+        var paid = await ledger.FindChargeAsync(charge.ChargeId);
+        var stored = await events.FindAsync(lease.EventKey);
+        var outbox = await ReadEventItemAsync(ConfirmationKey(charge));
+        Assert.Multiple(() =>
+        {
+            Assert.That(confirmed!.Status, Is.EqualTo(PaymentStatus.Approved));
+            Assert.That(paid!.Status, Is.EqualTo(ChargeStatus.Paid));
+            Assert.That(paid.ConfirmedPaymentId, Is.EqualTo("payment-1"));
+            Assert.That(stored!.Status, Is.EqualTo(IntegrationEventStatus.Processed));
+            Assert.That(stored.ChargeId, Is.EqualTo(charge.ChargeId));
+            Assert.That(stored.ProcessedAt, Is.EqualTo(clock.GetUtcNow()));
+            Assert.That(stored.ProcessingToken, Is.Null);
+            Assert.That(outbox["message"].M["message_type"].S, Is.EqualTo("PaymentConfirmed"));
+        });
+
+        var duplicateLease = await RegisterAndAcquireAsync(order.ResourceId);
+        var replay = await notifications.RecordCreditAsync(duplicateLease, charge.ChargeId, order, "payment-1", false);
+        Assert.That(replay, Is.EqualTo(confirmed));
+        Assert.That((await events.FindAsync(duplicateLease.EventKey))!.Status, Is.EqualTo(IntegrationEventStatus.Processed));
+        Assert.That((await ReadEventItemAsync(ConfirmationKey(charge)))["message_id"].S, Is.EqualTo(outbox["message_id"].S));
+    }
+
+    [Test]
+    public async Task AVerifiedRepeatWithDivergentAmountFailsItsNoticeAndPreservesTheFirstSettlement()
+    {
+        var charge = await CreateChargeAsync();
+        var order = Credit(charge);
+        var accepted = await RegisterAndAcquireAsync(order.ResourceId);
+        await notifications.RecordCreditAsync(accepted, charge.ChargeId, order, "payment-1", true);
+        var settlement = await ReadEventItemAsync(ConfirmationKey(charge));
+
+        var divergent = await RegisterAndAcquireAsync(order.ResourceId);
+        await notifications.RecordCreditAsync(divergent, charge.ChargeId, order with { TotalAmount = 0.01m }, "payment-1", true);
+        var failed = (await events.FindAsync(divergent.EventKey))!;
+        Assert.That(failed.Status, Is.EqualTo(IntegrationEventStatus.Failed));
+        Assert.That(failed.LastErrorCode, Is.EqualTo("amount_or_currency_mismatch"));
+        Assert.That((await ledger.FindChargeAsync(charge.ChargeId))!.Status, Is.EqualTo(ChargeStatus.Paid));
+        Assert.That((await ReadEventItemAsync(ConfirmationKey(charge)))["message_id"].S, Is.EqualTo(settlement["message_id"].S));
+    }
+
+    [TestCase("expired")]
+    [TestCase("superseded")]
+    [TestCase("wrong-resource")]
+    [TestCase("wrong-provider")]
+    [TestCase("different-charge")]
+    public async Task ALeaseMayOnlySettleItsOwnChargeWhileItIsValid(string mismatch)
+    {
+        var charge = await CreateChargeAsync();
+        var order = Credit(charge);
+        var lease = await RegisterAndAcquireAsync(mismatch == "wrong-resource" ? "different-order" : order.ResourceId,
+            mismatch == "wrong-provider" ? "another-provider" : "mercado-pago");
+        if (mismatch == "different-charge")
+        {
+            Assert.That(await events.TryFailAsync(lease, "retry", true, Guid.NewGuid()), Is.True);
+            lease = Lease((await events.TryAcquireAsync(lease.EventKey, LeaseDuration))!);
+        }
+        if (mismatch is "expired" or "superseded")
+            clock.Advance(LeaseDuration);
+        if (mismatch == "superseded")
+            Assert.That(await events.TryAcquireAsync(lease.EventKey, LeaseDuration), Is.Not.Null);
+
+        Assert.That(await notifications.RecordCreditAsync(lease, charge.ChargeId, order, "payment-1", true), Is.Null);
+        Assert.That(await ledger.FindChargeAsync(charge.ChargeId), Is.EqualTo(charge));
+        Assert.That(await ledger.FindPaymentAsync(charge.ChargeId, "payment-1"), Is.Null);
+        Assert.That(await ReadEventItemAsync(ConfirmationKey(charge)), Is.Empty);
+        Assert.That((await events.FindAsync(lease.EventKey))!.Status, Is.EqualTo(IntegrationEventStatus.Processing));
+    }
+
+    [Test]
+    public async Task AFailedOutboxWriteRollsBackTheChargePaymentAndNotificationTogether()
+    {
+        var charge = await CreateChargeAsync();
+        var order = Credit(charge);
+        var lease = await RegisterAndAcquireAsync(order.ResourceId);
+        var before = await events.FindAsync(lease.EventKey);
+        var key = IntegrationEventDocument.Key(ConfirmationKey(charge));
+        await Client.PutItemAsync(EventsTable, key);
+
+        var failure = Assert.ThrowsAsync<TransactionCanceledException>(() =>
+            notifications.RecordCreditAsync(lease, charge.ChargeId, order, "payment-1", true));
+        Assert.That(failure!.CancellationReasons[^1].Code, Is.EqualTo("ConditionalCheckFailed"));
+        Assert.That(await ledger.FindChargeAsync(charge.ChargeId), Is.EqualTo(charge));
+        Assert.That(await ledger.FindPaymentAsync(charge.ChargeId, "payment-1"), Is.Null);
+        Assert.That(await events.FindAsync(lease.EventKey), Is.EqualTo(before));
+
+        await Client.DeleteItemAsync(EventsTable, key);
+        Assert.That(await notifications.RecordCreditAsync(lease, charge.ChargeId, order, "payment-1", true), Is.Not.Null);
+        Assert.That((await events.FindAsync(lease.EventKey))!.Status, Is.EqualTo(IntegrationEventStatus.Processed));
+    }
+
+    [Test]
+    public async Task AVerifiedCreditWithDivergentValueIsRecordedForReviewAndFailsTheNotice()
+    {
+        var charge = await CreateChargeAsync();
+        var order = Credit(charge) with { PaidAmount = 0.01m };
+        var lease = await RegisterAndAcquireAsync(order.ResourceId);
+        var review = await notifications.RecordCreditAsync(lease, charge.ChargeId, order, "payment-1", true);
+        var stored = (await events.FindAsync(lease.EventKey))!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(review!.Status, Is.EqualTo(PaymentStatus.ReviewRequired));
+            Assert.That(stored.Status, Is.EqualTo(IntegrationEventStatus.Failed));
+            Assert.That(stored.LastErrorCode, Is.EqualTo(review.ReviewReason));
+            Assert.That(stored.ChargeId, Is.EqualTo(charge.ChargeId));
+            Assert.That(stored.ProcessedAt, Is.Null);
+        });
+        Assert.That(await ledger.FindChargeAsync(charge.ChargeId), Is.EqualTo(charge));
+        Assert.That(await ledger.FindPaymentAsync(charge.ChargeId, "payment-1"), Is.EqualTo(review));
+        Assert.That(await ReadEventItemAsync(ConfirmationKey(charge)), Is.Empty);
+    }
+
+    [Test]
+    public async Task ANonCreditNoticeAppliesTheChargeAndAttemptStatesTogether()
+    {
+        var charge = await CreateChargeAsync();
+        var resourceId = charge.Provider.ResourceId!;
+        var lease = await RegisterAndAcquireAsync(resourceId);
+        var attempt = new ProviderTransaction("payment-1", "expired", charge.Amount, charge.Currency);
+        var outcome = new ChargeNotificationOutcome(charge.ChargeId, resourceId, new(ChargeStatus.Expired, resourceId),
+            new(attempt, PaymentStatus.Expired));
+        Assert.That(await notifications.ApplyOutcomeAsync(lease with { ProcessingToken = Guid.NewGuid() }, outcome), Is.False);
+        Assert.That(await ledger.FindChargeAsync(charge.ChargeId), Is.EqualTo(charge));
+        Assert.That(await ledger.FindPaymentAsync(charge.ChargeId, "payment-1"), Is.Null);
+        Assert.That(await notifications.ApplyOutcomeAsync(lease, outcome), Is.True);
+        Assert.That((await ledger.FindChargeAsync(charge.ChargeId))!.Status, Is.EqualTo(ChargeStatus.Expired));
+        Assert.That((await ledger.FindPaymentAsync(charge.ChargeId, "payment-1"))!.Status, Is.EqualTo(PaymentStatus.Expired));
+        Assert.That((await events.FindAsync(lease.EventKey))!.Status, Is.EqualTo(IntegrationEventStatus.Processed));
+
+        var oldLease = await RegisterAndAcquireAsync(resourceId);
+        var oldOutcome = outcome with
+        {
+            ChargeOutcome = new(ChargeStatus.Pending, resourceId, "qr"),
+            PaymentAttempt = new(attempt with { Status = "created" }, PaymentStatus.Pending)
+        };
+        Assert.That(await notifications.ApplyOutcomeAsync(oldLease, oldOutcome), Is.True);
+        Assert.That((await ledger.FindChargeAsync(charge.ChargeId))!.Status, Is.EqualTo(ChargeStatus.Expired));
+        Assert.That((await ledger.FindPaymentAsync(charge.ChargeId, "payment-1"))!.Status, Is.EqualTo(PaymentStatus.Expired));
+    }
+
+    [Test]
+    public async Task RefundingTheExcessClosesItsNoticeAndPreservesTheSettledCharge()
+    {
+        var charge = await CreateChargeAsync();
+        var resourceId = charge.Provider.ResourceId!;
+        await ledger.RecordChargeOutcomeAsync(charge.ChargeId, new(ChargeStatus.Expired, resourceId));
+        var replacement = (await ledger.ReplaceChargeAsync(new(charge.OrderId, charge.ChargeId, Guid.NewGuid(), true)))!;
+        var current = (await ledger.RecordChargeOutcomeAsync(replacement.ChargeId,
+            new(ChargeStatus.Pending, "replacement-resource", "qr")))!;
+        await ledger.RecordCreditAsync(charge.ChargeId, Credit(charge), "payment-1", true);
+        await ledger.RecordCreditAsync(current.ChargeId, Credit(current), "payment-1", true);
+        var planned = (await ledger.PrepareVerifiedRefundAsync(charge.ChargeId, "payment-1"))!.Refund!;
+        var lease = await RegisterAndAcquireAsync(resourceId);
+
+        var refunded = await notifications.ConfirmRefundAsync(lease, charge.ChargeId, planned.OperationId,
+            resourceId, "refund-1", planned.Amount);
+        Assert.That(refunded!.Status, Is.EqualTo(ChargeStatus.Refunded));
+        Assert.That((await ledger.FindPaymentAsync(charge.ChargeId, "payment-1"))!.Status, Is.EqualTo(PaymentStatus.Refunded));
+        Assert.That((await ledger.FindCurrentChargeAsync(charge.OrderId))!.Status, Is.EqualTo(ChargeStatus.Paid));
+        Assert.That((await events.FindAsync(lease.EventKey))!.Status, Is.EqualTo(IntegrationEventStatus.Processed));
+    }
+
+    private async Task<Charge> CreateChargeAsync()
+    {
+        var now = clock.GetUtcNow();
+        var quote = new Quote(Guid.NewGuid(), 1, Guid.NewGuid(), now,
+            [new(QuoteItemType.Service, Guid.NewGuid(), "Reparo", 1, 23.50m, 23.50m)]);
+        Assert.That(await quotes.TryIssueAsync(quote, null, default), Is.True);
+        Assert.That(await quotes.TryDecideAsync(quote.Decide(Guid.NewGuid(), QuoteDecisionType.Approve, null, now), default),
+            Is.True);
+        var charge = (await ledger.StartChargeAsync(new(quote.OrderId, quote.Version, quote.LockOperationId)))!;
+        return (await ledger.RecordChargeOutcomeAsync(charge.ChargeId,
+            new(ChargeStatus.Pending, $"resource-{charge.ChargeId:D}", "qr")))!;
+    }
+
+    private ProviderOrder Credit(Charge charge) =>
+        new(charge.Provider.ResourceId!, charge.ChargeId.ToString("D"), "processed", charge.Amount, charge.Amount, charge.Currency,
+            [new("payment-1", "processed", charge.Amount, charge.Currency, "accredited", ApprovedAt: clock.GetUtcNow())]);
+
+    private async Task<NotificationLease> RegisterAndAcquireAsync(string resourceId, string provider = "mercado-pago")
+    {
+        var input = Notice(resourceId) with { Provider = provider };
+        await events.RegisterAsync(input);
+        return Lease((await events.TryAcquireAsync(input.EventKey, LeaseDuration))!);
+    }
+
+    private static ProviderNotification Notice(string resourceId)
+    {
+        var eventId = Guid.NewGuid().ToString("D");
+        return new($"mercado-pago:event:{eventId}", "mercado-pago", eventId, "order", resourceId, "order.updated");
+    }
+
+    private static NotificationLease Lease(IntegrationEvent notification) =>
+        new(notification.EventKey, notification.ProcessingToken!.Value);
+
+    private static string ConfirmationKey(Charge charge) => $"outbox#charge#{charge.ChargeId:D}#payment-confirmed";
+
+    private async Task<Dictionary<string, AttributeValue>> ReadEventItemAsync(string eventKey)
+    {
+        var response = await Client.GetItemAsync(EventsTable, IntegrationEventDocument.Key(eventKey), true);
+        return response.Item ?? [];
+    }
+
+    private sealed class TestClock : TimeProvider
+    {
+        private DateTimeOffset now = new(2026, 11, 29, 12, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => now;
+        public void Advance(TimeSpan duration) => now += duration;
+    }
+}

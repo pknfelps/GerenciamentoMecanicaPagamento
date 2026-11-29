@@ -12,12 +12,18 @@ builder.Services.AddSingleton<IQuoteStore>(services =>
         GetDynamoSetting("QuotesTable"), GetDynamoSetting("IntegrationEventsTable")));
 
 builder.Services.AddSingleton(TimeProvider.System);
-builder.Services.AddSingleton<IPaymentLedger>(services =>
+builder.Services.AddSingleton<DynamoDbPaymentLedger>(services =>
     new DynamoDbPaymentLedger(services.GetRequiredService<IAmazonDynamoDB>(),
         services.GetRequiredService<IQuoteStore>(), services.GetRequiredService<TimeProvider>(),
         new(GetDynamoSetting("ChargesTable"), GetDynamoSetting("OrderChargeStateTable"),
             GetDynamoSetting("PaymentsTable"), GetDynamoSetting("IntegrationEventsTable"),
             GetDynamoSetting("ChargesByOrderIndex"))));
+
+builder.Services.AddSingleton<IPaymentLedger>(services => services.GetRequiredService<DynamoDbPaymentLedger>());
+builder.Services.AddSingleton<IPaymentNotificationLedger>(services => services.GetRequiredService<DynamoDbPaymentLedger>());
+builder.Services.AddSingleton<IIntegrationEventStore>(services =>
+    new DynamoDbIntegrationEventStore(services.GetRequiredService<IAmazonDynamoDB>(),
+        GetDynamoSetting("IntegrationEventsTable"), services.GetRequiredService<TimeProvider>()));
 
 var app = builder.Build();
 app.MapHealthChecks("/health/live");
