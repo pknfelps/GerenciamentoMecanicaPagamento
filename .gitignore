@@ -10,3 +10,11 @@ TestResults/
 *.user
 .env
 appsettings.Local.json
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+crash.*.log
