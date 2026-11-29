@@ -1,3 +1,4 @@
+using GerenciamentoMecanicaPagamento.Infrastructure.Authentication;
 using Amazon;
 using Amazon.DynamoDBv2;
 using GerenciamentoMecanicaPagamento.Application;
@@ -6,6 +7,7 @@ using GerenciamentoMecanicaPagamento.Infrastructure.Messaging;
 
 var resumeOutbox = args is ["--resume-outbox", ..];
 var builder = WebApplication.CreateBuilder(resumeOutbox ? [] : args);
+builder.Services.AddWorkloadAuthorization();
 builder.Services.AddHealthChecks();
 builder.Services.AddSingleton<IAmazonDynamoDB>(_ =>
     new AmazonDynamoDBClient(RegionEndpoint.GetBySystemName(GetDynamoSetting("Region"))));
@@ -44,6 +46,8 @@ if (resumeOutbox)
     return;
 }
 
+app.UseAuthentication();
+app.UseAuthorization();
 app.MapHealthChecks("/health/live");
 await app.RunAsync();
 
