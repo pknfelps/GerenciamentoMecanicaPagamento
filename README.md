@@ -20,7 +20,7 @@ O reenvio de uma emissão com a mesma versão e o mesmo bloqueio recupera a prop
 - `IQuoteStore` usa DynamoDB para consultar a última versão ou uma versão específica e gravar a versão ou a decisão junto com o respectivo evento.
 - `IPaymentProvider` define criação e consulta de cobranças. O ID local da cobrança serve de referência externa e chave de idempotência na criação.
 
-A integração HTTP, a publicação em SQS e o adaptador do Mercado Pago seguem nas REQ-03 e REQ-04.
+A integração HTTP e o adaptador do Mercado Pago seguem nas REQ-03 e REQ-04.
 
 ## Armazenamento DynamoDB
 
@@ -37,6 +37,20 @@ A emissão e a decisão gravam suas mensagens pendentes na mesma transação do 
 Uma quitação válida registra a tentativa, marca a cobrança vigente como paga e grava `PaymentConfirmed` em `IntegrationEvents` na mesma transação. O crédito de uma cobrança substituída ou uma tentativa adicional fica em `REVIEW_REQUIRED`. A devolução manual guarda uma operação por cobrança e só é admitida quando o crédito excedente e a quitação original pertencem a orders distintas do provedor.
 
 `IntegrationEvents` também registra os avisos do provedor por `event_key`. Uma gravação condicional preserva o primeiro recebimento. O token e o prazo da tentativa controlam a aquisição, a conclusão e a retomada. Quando um aviso altera cobrança ou tentativa, o serviço grava a conclusão ou a falha do aviso na mesma transação dos efeitos financeiros.
+
+## Publicador da outbox
+
+`IntegrationEvents` usa o índice esparso `OutboxWork`. A posição ordena os registros pendentes pelo instante da próxima tentativa ou de expiração da tentativa ativa. Em `FAILED`, a posição é o `message_id` usado na retomada. Cada tentativa adquire o registro por uma atualização condicional na tabela.
+
+Com o índice provisionado e ativo, habilite o publicador com `Outbox__Enabled=true` e configure `Outbox__Region`, `Outbox__QueueNames__OS` e `Outbox__QueueNames__CATALOG_STOCK` com a região e os nomes dos destinos. Os nomes vêm do mapa de roteamento da Infraestrutura. O workload usa as credenciais AWS de execução.
+
+Após confirmação do SQS, o registro fica em `PUBLISHED`. As cinco tentativas usam o mesmo `message_id`, com intervalos de um, dois, quatro e oito segundos após falhas. Para reagendar um registro em `FAILED`, use o comando abaixo com as configurações DynamoDB do ambiente.
+
+~~~bash
+dotnet run --project src/GerenciamentoMecanicaPagamento --no-launch-profile -- --resume-outbox <message-id>
+~~~
+
+Os testes do publicador usam o DynamoDB Local. Para exercitar também o envio ao SQS, defina `SAGA_SQS_TEST_MANIFEST` com o caminho do `endpoints.json` gerado pelo perfil Docker da Saga em Infraestrutura.
 
 ## Build e execução local
 

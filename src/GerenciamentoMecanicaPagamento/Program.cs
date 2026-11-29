@@ -2,8 +2,10 @@ using Amazon;
 using Amazon.DynamoDBv2;
 using GerenciamentoMecanicaPagamento.Application;
 using GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb;
+using GerenciamentoMecanicaPagamento.Infrastructure.Messaging;
 
-var builder = WebApplication.CreateBuilder(args);
+var resumeOutbox = args is ["--resume-outbox", ..];
+var builder = WebApplication.CreateBuilder(resumeOutbox ? [] : args);
 builder.Services.AddHealthChecks();
 builder.Services.AddSingleton<IAmazonDynamoDB>(_ =>
     new AmazonDynamoDBClient(RegionEndpoint.GetBySystemName(GetDynamoSetting("Region"))));
@@ -25,9 +27,20 @@ builder.Services.AddSingleton<IIntegrationEventStore>(services =>
     new DynamoDbIntegrationEventStore(services.GetRequiredService<IAmazonDynamoDB>(),
         GetDynamoSetting("IntegrationEventsTable"), services.GetRequiredService<TimeProvider>()));
 
-var app = builder.Build();
+builder.Services.AddSingleton(services => new DynamoDbOutboxStore(services.GetRequiredService<IAmazonDynamoDB>(),
+    GetDynamoSetting("IntegrationEventsTable"), services.GetRequiredService<TimeProvider>()));
+if (!resumeOutbox)
+    builder.Services.AddOutbox(builder.Configuration);
+
+await using var app = builder.Build();
+if (resumeOutbox)
+{
+    Environment.ExitCode = await OutboxRegistration.ResumeAsync(args, app.Services);
+    return;
+}
+
 app.MapHealthChecks("/health/live");
-app.Run();
+await app.RunAsync();
 
 string GetDynamoSetting(string name) =>
     builder.Configuration[$"DynamoDb:{name}"] is { Length: > 0 } value

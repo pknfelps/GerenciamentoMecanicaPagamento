@@ -42,7 +42,24 @@ public abstract class DynamoDbLocalTests
             AttributeDefinitions = [new("order_id", ScalarAttributeType.S), new("version", ScalarAttributeType.N)],
             KeySchema = [new("order_id", KeyType.HASH), new("version", KeyType.RANGE)]
         }, deadline.Token);
-        await CreateTableAsync(EventsTable, "event_key", deadline.Token);
+        await Client.CreateTableAsync(new CreateTableRequest
+        {
+            TableName = EventsTable,
+            BillingMode = BillingMode.PAY_PER_REQUEST,
+            AttributeDefinitions =
+                [new("event_key", ScalarAttributeType.S), new("outbox_partition", ScalarAttributeType.S),
+                    new("outbox_position", ScalarAttributeType.S)],
+            KeySchema = [new("event_key", KeyType.HASH)],
+            GlobalSecondaryIndexes =
+            [
+                new()
+                {
+                    IndexName = DynamoDbOutbox.Index,
+                    KeySchema = [new("outbox_partition", KeyType.HASH), new("outbox_position", KeyType.RANGE)],
+                    Projection = new() { ProjectionType = ProjectionType.KEYS_ONLY }
+                }
+            ]
+        }, deadline.Token);
         await CreateTableAsync(OrderChargeStateTable, "order_id", deadline.Token);
         await Client.CreateTableAsync(new CreateTableRequest
         {

@@ -13,6 +13,22 @@ locals {
   aws_region           = "us-east-1"
   table_prefix         = "mecanica-${var.environment}-pagamento"
   charge_history_index = "ChargesByOrder"
+  outbox_work_index    = "OutboxWork"
+
+  global_secondary_indexes = {
+    Charges = {
+      name       = local.charge_history_index
+      hash_key   = "order_id"
+      range_key  = "created_at"
+      projection = "ALL"
+    }
+    IntegrationEvents = {
+      name       = local.outbox_work_index
+      hash_key   = "outbox_partition"
+      range_key  = "outbox_position"
+      projection = "KEYS_ONLY"
+    }
+  }
 
   tables = {
     Quotes = {
@@ -43,7 +59,7 @@ locals {
       suffix     = "integration-events"
       hash_key   = "event_key"
       range_key  = null
-      attributes = { event_key = "S" }
+      attributes = { event_key = "S", outbox_partition = "S", outbox_position = "S" }
     }
   }
 }
@@ -78,18 +94,18 @@ resource "aws_dynamodb_table" "payment" {
   }
 
   dynamic "global_secondary_index" {
-    for_each = each.key == "Charges" ? [local.charge_history_index] : []
+    for_each = try([local.global_secondary_indexes[each.key]], [])
     content {
-      name            = global_secondary_index.value
-      projection_type = "ALL"
+      name            = global_secondary_index.value.name
+      projection_type = global_secondary_index.value.projection
 
       key_schema {
-        attribute_name = "order_id"
+        attribute_name = global_secondary_index.value.hash_key
         key_type       = "HASH"
       }
 
       key_schema {
-        attribute_name = "created_at"
+        attribute_name = global_secondary_index.value.range_key
         key_type       = "RANGE"
       }
     }
