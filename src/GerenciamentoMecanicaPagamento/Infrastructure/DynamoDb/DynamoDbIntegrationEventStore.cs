@@ -15,8 +15,9 @@ internal sealed class DynamoDbIntegrationEventStore(IAmazonDynamoDB client, stri
         ArgumentException.ThrowIfNullOrWhiteSpace(notification.ResourceType);
         ArgumentException.ThrowIfNullOrWhiteSpace(notification.ResourceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(notification.Action);
-        if (notification.EventKey.StartsWith("outbox#", StringComparison.Ordinal))
-            throw new ArgumentException("A chave pertence à outbox de Pagamento.", nameof(notification));
+        if (notification.EventKey.StartsWith("outbox#", StringComparison.Ordinal) ||
+            notification.EventKey.StartsWith("inbox#", StringComparison.Ordinal))
+            throw new ArgumentException("A chave pertence à mensageria de Pagamento.", nameof(notification));
 
         var item = IntegrationEventDocument.Pending(notification, clock.GetUtcNow());
         try

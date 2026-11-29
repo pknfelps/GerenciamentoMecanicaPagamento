@@ -27,10 +27,15 @@ builder.Services.AddSingleton<IIntegrationEventStore>(services =>
     new DynamoDbIntegrationEventStore(services.GetRequiredService<IAmazonDynamoDB>(),
         GetDynamoSetting("IntegrationEventsTable"), services.GetRequiredService<TimeProvider>()));
 
+builder.Services.AddSingleton(services => new DynamoDbInbox(services.GetRequiredService<IAmazonDynamoDB>(),
+    GetDynamoSetting("IntegrationEventsTable")));
 builder.Services.AddSingleton(services => new DynamoDbOutboxStore(services.GetRequiredService<IAmazonDynamoDB>(),
     GetDynamoSetting("IntegrationEventsTable"), services.GetRequiredService<TimeProvider>()));
 if (!resumeOutbox)
+{
     builder.Services.AddOutbox(builder.Configuration);
+    builder.Services.AddInbox(builder.Configuration);
+}
 
 await using var app = builder.Build();
 if (resumeOutbox)

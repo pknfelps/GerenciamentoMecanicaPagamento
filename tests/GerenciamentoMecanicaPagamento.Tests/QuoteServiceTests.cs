@@ -251,7 +251,7 @@ public sealed class QuoteServiceTests
                 return Task.FromResult(Latest(id));
         }
 
-        public async Task<bool> TryIssueAsync(Quote quote, int? expectedLatestVersion, CancellationToken cancellationToken)
+        public async Task<bool> TryIssueAsync(Quote quote, int? expectedLatestVersion, CancellationToken cancellationToken, Guid? messageId = null)
         {
             if (BeforeIssuance is not null)
                 await BeforeIssuance.WaitForBothAsync();

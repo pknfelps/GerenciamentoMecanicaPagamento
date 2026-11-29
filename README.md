@@ -63,3 +63,11 @@ dotnet run --project src/GerenciamentoMecanicaPagamento --no-launch-profile -- -
 ```
 
 O host responde em `GET /health/live`. Para rodar a suíte completa, mantenha o Docker disponível. Os testes de persistência sobem um container descartável do DynamoDB Local e verificam as consultas, a revisão, as transações e as decisões concorrentes.
+
+## Consumidor SQS
+
+Ative o consumidor com `Inbox__Enabled=true`, `Inbox__Region` e `Inbox__QueueName`, usando o nome da fila de entrada deste serviço. Quando os dois processos estiverem ativos, configure a mesma região para `Inbox` e `Outbox`.
+
+O consumidor usa long polling e confirma a mensagem após aplicar a transação ou identificar que o evento já foi processado ou superado. Mensagens que aguardam uma etapa e mensagens inválidas seguem a visibilidade e o redrive configurados na fila. Use `SAGA_SQS_TEST_MANIFEST` para testar com o perfil local da Saga.
+
+A emissão do orçamento pelo consumidor usa `IReservationReader` para conferir o bloqueio vigente. Habilite o fluxo integrado quando o adaptador HTTP de Catálogo e Estoque estiver disponível. Os testes usam uma leitura de reserva simulada e DynamoDB Local.

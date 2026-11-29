@@ -2,7 +2,10 @@ using GerenciamentoMecanicaPagamento.Domain;
 
 namespace GerenciamentoMecanicaPagamento.Application;
 
-public sealed record StartChargeRequest(Guid OrderId, int QuoteVersion, Guid LockOperationId);
+public sealed record StartChargeRequest(Guid OrderId, int QuoteVersion, Guid LockOperationId)
+{
+    internal Guid? MessageId { get; init; }
+}
 public sealed record ReplaceChargeRequest(Guid OrderId, Guid PreviousChargeId, Guid NewChargeId, bool OrderAwaitingPayment);
 public sealed record ChargeProviderOutcome(ChargeStatus Status, string? ResourceId = null, string? QrData = null,
     DateTimeOffset? ExpiresAt = null, string? FailureCode = null);

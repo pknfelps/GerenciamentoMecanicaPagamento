@@ -4,7 +4,11 @@ namespace GerenciamentoMecanicaPagamento.Application;
 
 public sealed class QuoteService(IQuoteStore quotes, IReservationReader reservations, IOrderCustomerAccess access, TimeProvider clock)
 {
-    public async Task<Quote> IssueAsync(IssueQuoteRequest request, CancellationToken cancellationToken = default)
+    public Task<Quote> IssueAsync(IssueQuoteRequest request, CancellationToken cancellationToken = default) =>
+        IssueCoreAsync(quotes, reservations, clock, request, null, cancellationToken);
+
+    internal static async Task<Quote> IssueCoreAsync(IQuoteStore quotes, IReservationReader reservations, TimeProvider clock,
+        IssueQuoteRequest request, Guid? messageId, CancellationToken cancellationToken)
     {
         ValidateVersion(request.OrderId, request.QuoteVersion);
         if (request.OperationId == Guid.Empty)
@@ -30,7 +34,7 @@ public sealed class QuoteService(IQuoteStore quotes, IReservationReader reservat
                 "A reserva da OS precisa estar bloqueada pela operação informada.");
 
         var quote = BuildQuote(request, reservation, clock.GetUtcNow());
-        if (await quotes.TryIssueAsync(quote, latest?.Version, cancellationToken))
+        if (await quotes.TryIssueAsync(quote, latest?.Version, cancellationToken, messageId))
             return quote;
 
         existing = await quotes.FindAsync(request.OrderId, request.QuoteVersion, cancellationToken);
