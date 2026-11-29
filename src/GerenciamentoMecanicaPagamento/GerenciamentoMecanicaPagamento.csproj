@@ -4,4 +4,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="GerenciamentoMecanicaPagamento.Tests" />
+    <PackageReference Include="AWSSDK.DynamoDBv2" Version="4.1.0.3" />
+  </ItemGroup>
 </Project>
