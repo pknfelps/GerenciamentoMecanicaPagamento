@@ -1,63 +1,16 @@
-using Amazon.DynamoDBv2;
 using Amazon.DynamoDBv2.Model;
-using Amazon.Runtime;
-using DotNet.Testcontainers.Builders;
-using DotNet.Testcontainers.Containers;
 using GerenciamentoMecanicaPagamento.Application;
 using GerenciamentoMecanicaPagamento.Domain;
 using GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb;
 
 namespace GerenciamentoMecanicaPagamento.Tests;
 
-public sealed class DynamoDbQuoteStoreTests
+public sealed class DynamoDbQuoteStoreTests : DynamoDbLocalTests
 {
-    private const string QuotesTable = "mecanica-test-pagamento-quotes";
-    private const string EventsTable = "mecanica-test-pagamento-integration-events";
-    private const int DynamoDbPort = 8000;
-    private IContainer container = null!;
-    private AmazonDynamoDBClient client = null!;
     private IQuoteStore store = null!;
 
     [OneTimeSetUp]
-    public async Task StartDynamoDbAsync()
-    {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-        container = new ContainerBuilder("amazon/dynamodb-local:3.3.2")
-            .WithCommand("-jar", "DynamoDBLocal.jar", "-inMemory", "-sharedDb")
-            .WithPortBinding(DynamoDbPort, true)
-            .WithWaitStrategy(Wait.ForUnixContainer().UntilInternalTcpPortIsAvailable(DynamoDbPort))
-            .Build();
-        await container.StartAsync(deadline.Token);
-
-        client = new AmazonDynamoDBClient(new BasicAWSCredentials("local", "local"), new AmazonDynamoDBConfig
-        {
-            ServiceURL = $"http://{container.Hostname}:{container.GetMappedPublicPort(DynamoDbPort)}",
-            AuthenticationRegion = "us-east-1"
-        });
-        await client.CreateTableAsync(new CreateTableRequest
-        {
-            TableName = QuotesTable,
-            BillingMode = BillingMode.PAY_PER_REQUEST,
-            AttributeDefinitions = [new("order_id", ScalarAttributeType.S), new("version", ScalarAttributeType.N)],
-            KeySchema = [new("order_id", KeyType.HASH), new("version", KeyType.RANGE)]
-        }, deadline.Token);
-        await client.CreateTableAsync(new CreateTableRequest
-        {
-            TableName = EventsTable,
-            BillingMode = BillingMode.PAY_PER_REQUEST,
-            AttributeDefinitions = [new("event_key", ScalarAttributeType.S)],
-            KeySchema = [new("event_key", KeyType.HASH)]
-        }, deadline.Token);
-        store = new DynamoDbQuoteStore(client, QuotesTable, EventsTable);
-    }
-
-    [OneTimeTearDown]
-    public async Task StopDynamoDbAsync()
-    {
-        client?.Dispose();
-        if (container is not null)
-            await container.DisposeAsync();
-    }
+    public void BuildStore() => store = new DynamoDbQuoteStore(Client, QuotesTable, EventsTable);
 
     [Test]
     public async Task ReadsNumericVersionsAndKeepsTheOfferedPricesAfterReservationRevision()
@@ -66,7 +19,7 @@ public sealed class DynamoDbQuoteStoreTests
         Assert.That(await store.FindLatestAsync(scenario.OrderId, default), Is.Null);
         var initialRequest = scenario.Issue(version: 2);
         var first = await scenario.Service.IssueAsync(initialRequest);
-        var raw = await client.GetItemAsync(QuotesTable, new()
+        var raw = await Client.GetItemAsync(QuotesTable, new()
         {
             ["order_id"] = new() { S = scenario.OrderId.ToString("D") },
             ["version"] = new() { N = "2" }
@@ -213,7 +166,7 @@ public sealed class DynamoDbQuoteStoreTests
         if (deciding)
             await scenario.Service.IssueAsync(issue);
         var key = EventKey(issue, deciding ? "decision" : "issued");
-        await client.PutItemAsync(EventsTable, key);
+        await Client.PutItemAsync(EventsTable, key);
 
         async Task OperateAsync()
         {
@@ -234,14 +187,14 @@ public sealed class DynamoDbQuoteStoreTests
         else
             Assert.That(current, Is.Null);
 
-        await client.DeleteItemAsync(EventsTable, key);
+        await Client.DeleteItemAsync(EventsTable, key);
         await OperateAsync();
         var afterRetry = await store.FindLatestAsync(scenario.OrderId, default);
         Assert.That(afterRetry!.Status, Is.EqualTo(deciding ? QuoteStatus.Approved : QuoteStatus.AwaitingDecision));
     }
 
     private async Task<Dictionary<string, AttributeValue>> GetEventAsync(IssueQuoteRequest issue, string action) =>
-        (await client.GetItemAsync(EventsTable, EventKey(issue, action), true)).Item;
+        (await Client.GetItemAsync(EventsTable, EventKey(issue, action), true)).Item;
 
     private static Dictionary<string, AttributeValue> EventKey(IssueQuoteRequest issue, string action) =>
         new() { ["event_key"] = new() { S = $"outbox#quote#{issue.OrderId:D}#{issue.QuoteVersion}#{action}" } };

@@ -8,11 +8,9 @@ internal static class QuoteOutbox
 {
     public static TransactWriteItem Pending(string table, Quote quote)
     {
-        var messageId = Guid.NewGuid();
         var prefix = $"outbox#quote#{quote.OrderId:D}#{quote.Version}";
         var message = new Dictionary<string, AttributeValue>
         {
-            ["message_id"] = Id(messageId),
             ["schema_version"] = Number(1),
             ["order_id"] = Id(quote.OrderId),
             ["quote_version"] = Number(quote.Version)
@@ -46,24 +44,6 @@ internal static class QuoteOutbox
             message["operation_id"] = Id(quote.LockOperationId);
         }
 
-        return new()
-        {
-            Put = new()
-            {
-                TableName = table,
-                ConditionExpression = "attribute_not_exists(event_key)",
-                Item = new()
-                {
-                    ["event_key"] = Text(key),
-                    ["message_id"] = Id(messageId),
-                    ["record_type"] = Text("OUTBOX"),
-                    ["status"] = Text("PENDING"),
-                    ["destination"] = Text(destination),
-                    ["created_at"] = Timestamp(createdAt),
-                    ["attempt_count"] = Number(0),
-                    ["message"] = new() { M = message }
-                }
-            }
-        };
+        return DynamoDbOutbox.Pending(table, key, destination, createdAt, message);
     }
 }

@@ -131,38 +131,8 @@ internal sealed class DynamoDbQuoteStore(IAmazonDynamoDB client, string quotesTa
         ], cancellationToken);
     }
 
-    private async Task<bool> WriteAsync(List<TransactWriteItem> writes, CancellationToken cancellationToken)
-    {
-        var request = new TransactWriteItemsRequest
-        {
-            TransactItems = writes,
-            ClientRequestToken = Guid.NewGuid().ToString("D")
-        };
-
-        for (var attempt = 1; ; attempt++)
-        {
-            try
-            {
-                await client.TransactWriteItemsAsync(request, cancellationToken);
-                return true;
-            }
-            catch (TransactionCanceledException e) when (QuoteConditionFailed(e, writes.Count - 1))
-            {
-                return false;
-            }
-            catch (TransactionCanceledException e) when (attempt < 3 &&
-                e.CancellationReasons?.Any(reason => reason.Code == "TransactionConflict") == true &&
-                e.CancellationReasons.All(reason => reason.Code is "None" or "TransactionConflict"))
-            {
-                await Task.Delay(TimeSpan.FromMilliseconds(Random.Shared.Next(20, 50) * attempt), cancellationToken);
-            }
-        }
-    }
-
-    private static bool QuoteConditionFailed(TransactionCanceledException error, int outboxIndex) =>
-        error.CancellationReasons is { } reasons &&
-        reasons.Take(outboxIndex).Any(reason => reason.Code == "ConditionalCheckFailed") &&
-        reasons.All(reason => reason.Code is "None" or "ConditionalCheckFailed");
+    private Task<bool> WriteAsync(List<TransactWriteItem> writes, CancellationToken cancellationToken) =>
+        DynamoDbTransactions.TryWriteAsync(client, writes, writes.Count - 1, cancellationToken);
 
     private static Dictionary<string, AttributeValue> QuoteKey(Guid orderId, int version) => new()
     {

@@ -32,6 +32,10 @@ O armazenamento de orçamentos usa as configurações `DynamoDb__Region`, `Dynam
 
 A emissão e a decisão gravam suas mensagens pendentes na mesma transação do orçamento. Essas mensagens usam chaves `outbox#quote#...` e `record_type: OUTBOX` em `IntegrationEvents`, separadas das chaves de notificações do provedor. O `message_id` persistido é o que deve ser enviado nas publicações e retentativas.
 
+`IPaymentLedger` usa `DynamoDb__ChargesTable`, `DynamoDb__OrderChargeStateTable`, `DynamoDb__PaymentsTable` e `DynamoDb__ChargesByOrderIndex` para cobrança e tentativas. O ponteiro da OS guarda a cobrança inicial para reentregas de `ReservationCompleted` e a cobrança vigente para substituição e quitação. O índice atende à consulta de histórico.
+
+Uma quitação válida registra a tentativa, marca a cobrança vigente como paga e grava `PaymentConfirmed` em `IntegrationEvents` na mesma transação. O crédito de uma cobrança substituída ou uma tentativa adicional fica em `REVIEW_REQUIRED`. A devolução manual guarda uma operação por cobrança e só é admitida quando o crédito excedente e a quitação original pertencem a orders distintas do provedor.
+
 ## Build e execução local
 
 Com o SDK .NET 10, execute na raiz do repositório.
