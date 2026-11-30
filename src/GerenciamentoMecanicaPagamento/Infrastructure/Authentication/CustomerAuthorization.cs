@@ -1,6 +1,7 @@
 using GerenciamentoMecanica.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
+using System.Security.Claims;
 using System.Text;
 
 namespace GerenciamentoMecanicaPagamento.Infrastructure.Authentication;
@@ -8,6 +9,7 @@ namespace GerenciamentoMecanicaPagamento.Infrastructure.Authentication;
 internal static class CustomerAuthorization
 {
     internal const string CustomerPolicy = "Customer";
+    internal const string PaymentDetailsPolicy = "PaymentDetailsAccess";
 
     internal static void AddCustomerAuthorization(this IServiceCollection services, IConfiguration configuration)
     {
@@ -46,14 +48,22 @@ internal static class CustomerAuthorization
             };
         });
 
-        services.AddAuthorizationBuilder().AddPolicy(CustomerPolicy, policy => policy
-            .AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme)
-            .RequireAuthenticatedUser()
-            .RequireRole("Customer")
-            .RequireAssertion(context =>
-            {
-                var ids = context.User.FindAll(System.Security.Claims.ClaimTypes.NameIdentifier).ToArray();
-                return ids is [var id] && Guid.TryParse(id.Value, out var customerId) && customerId != Guid.Empty;
-            }));
+        services.AddAuthorizationBuilder()
+            .AddPolicy(CustomerPolicy, policy => policy
+                .AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme)
+                .RequireAuthenticatedUser()
+                .RequireAssertion(context => TryGetCustomerId(context.User, out _)))
+            .AddPolicy(PaymentDetailsPolicy, policy => policy
+                .AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme, WorkloadAuthenticationHandler.SchemeName)
+                .RequireAuthenticatedUser()
+                .RequireAssertion(context => TryGetCustomerId(context.User, out _) || WorkloadAuthorization.IsCompositor(context.User)));
+    }
+
+    internal static bool TryGetCustomerId(ClaimsPrincipal user, out Guid id)
+    {
+        id = Guid.Empty;
+        var identifiers = user.FindAll(ClaimTypes.NameIdentifier).ToArray();
+        return user.IsInRole("Customer") && identifiers is [var claim] &&
+            Guid.TryParse(claim.Value, out id) && id != Guid.Empty;
     }
 }

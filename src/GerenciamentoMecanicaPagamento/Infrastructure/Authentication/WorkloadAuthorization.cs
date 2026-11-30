@@ -1,5 +1,5 @@
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authorization;
+using System.Security.Claims;
 
 namespace GerenciamentoMecanicaPagamento.Infrastructure.Authentication;
 
@@ -23,17 +23,12 @@ internal static class WorkloadAuthorization
         }).RedactLoggedHeaders(_ => true)
             .ConfigurePrimaryHttpMessageHandler(provider => TokenReviewer.CreateHandler(provider.GetRequiredService<IConfiguration>()));
 
-        services.AddAuthorization(options =>
-        {
-            AddWorkloadPolicy(options, PaymentDetailsRead, Compositor);
-        });
-    }
-
-    private static void AddWorkloadPolicy(AuthorizationOptions options, string name, params string[] callers) =>
-        options.AddPolicy(name, policy => policy
+        services.AddAuthorization(options => options.AddPolicy(PaymentDetailsRead, policy => policy
             .AddAuthenticationSchemes(WorkloadScheme)
             .RequireAuthenticatedUser()
-            .RequireAssertion(context => context.User.Identities.Any(identity =>
-                identity.AuthenticationType == WorkloadScheme && identity.Name is { } account &&
-                callers.Contains(account, StringComparer.Ordinal))));
+            .RequireAssertion(context => IsCompositor(context.User))));
+    }
+
+    internal static bool IsCompositor(ClaimsPrincipal user) =>
+        user.Identities.Any(identity => identity.AuthenticationType == WorkloadScheme && identity.Name == Compositor);
 }

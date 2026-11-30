@@ -42,6 +42,7 @@ if (!commandOnly)
     builder.Services.AddCustomerAuthorization(builder.Configuration);
     CatalogStockHttpReader.Register(builder.Services, builder.Configuration);
     OrderCustomerHttpAccess.Register(builder.Services, builder.Configuration);
+    builder.Services.AddScoped<PaymentDetailsReader>();
     builder.Services.AddOutbox(builder.Configuration);
     builder.Services.AddInbox(builder.Configuration);
     builder.Services.AddNotificationWorker(builder.Configuration);
@@ -59,6 +60,7 @@ if (commandOnly)
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapQuoteDecisions();
+app.MapPaymentDetails();
 app.MapHealthChecks("/health/live");
 await app.RunAsync();
 

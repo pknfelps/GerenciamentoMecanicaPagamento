@@ -78,7 +78,7 @@ public sealed class WorkloadAuthorizationTests
         }
     }
 
-    private static string CreateToken(string caller, DateTimeOffset? expiresAt = null)
+    internal static string CreateToken(string caller, DateTimeOffset? expiresAt = null)
     {
         var payload = JsonSerializer.SerializeToUtf8Bytes(new
         {
@@ -88,7 +88,7 @@ public sealed class WorkloadAuthorizationTests
         return $"eyJhbGciOiJSUzI1NiJ9.{WebEncoders.Base64UrlEncode(payload)}.test-signature";
     }
 
-    private sealed class ReviewEndpoint(string? token, string caller, string scenario) : HttpMessageHandler
+    internal sealed class ReviewEndpoint(string? token, string caller, string scenario) : HttpMessageHandler
     {
         public int Requests { get; private set; }
 
