@@ -39,8 +39,10 @@ public sealed class DynamoDbInboxTests : DynamoDbLocalTests
         Assert.That(await ledger.ListChargesAsync(order), Is.Empty);
     }
 
-    [Test, Category("AwsEmulator")]
-    public async Task InboxWaitsForTheLockedReservationAndApprovalAndRedrivesWithoutCreatingAnotherCharge()
+    [TestCase(false)]
+    [TestCase(true)]
+    [Category("AwsEmulator")]
+    public async Task InboxChecksTheApprovedReservationAndReplaysAnExpiredCharge(bool servicesOnly)
     {
         await using var transport = await SagaInboxTransport.OpenAsync("pagamento");
         var reader = new ReservationReader();
@@ -62,7 +64,7 @@ public sealed class DynamoDbInboxTests : DynamoDbLocalTests
         var order = Guid.NewGuid();
         var operation = Guid.NewGuid();
         var issueId = Guid.NewGuid();
-        var chargeId = Guid.NewGuid();
+        var completionId = Guid.NewGuid();
 
         string Issue(Guid id) => JsonSerializer.Serialize(new
         {
@@ -70,10 +72,10 @@ public sealed class DynamoDbInboxTests : DynamoDbLocalTests
             order_id = order, quote_version = 2, operation_id = operation
         });
 
-        string Complete(Guid id, int version) => JsonSerializer.Serialize(new
+        string Complete(Guid id, int version, Guid? lockId = null) => JsonSerializer.Serialize(new
         {
             message_id = id, message_type = "ReservationCompleted", schema_version = 1,
-            order_id = order, quote_version = version, lock_operation_id = operation
+            order_id = order, quote_version = version, lock_operation_id = lockId ?? operation
         });
 
         Task<bool> Poll() => inbox.PollOnceAsync(transport.QueueUrl, 1, default);
@@ -81,8 +83,9 @@ public sealed class DynamoDbInboxTests : DynamoDbLocalTests
         Assert.That(await Poll(), Is.True);
         Assert.That(await receipts.ContainsAsync(issueId, default), Is.False);
         Assert.That(await quotes.FindLatestAsync(order, default), Is.Null);
-        reader.Reservation = new(order, ReservationStatus.Locked, operation, [],
-            [new(Guid.NewGuid(), "Óleo", 1, 12m)]);
+        reader.Reservation = servicesOnly
+            ? new(order, ReservationStatus.Locked, operation, [new(Guid.NewGuid(), "Mão de obra", 1, 1.5m, 8m)], [])
+            : new(order, ReservationStatus.Locked, operation, [], [new(Guid.NewGuid(), "Óleo", 1, 12m)]);
         Assert.That(await Poll(), Is.True);
         Assert.That(await Poll(), Is.False);
         Assert.That(await receipts.ContainsAsync(issueId, default), Is.True);
@@ -90,18 +93,27 @@ public sealed class DynamoDbInboxTests : DynamoDbLocalTests
         var quote = await quotes.FindLatestAsync(order, default);
         Assert.That(quote?.Status, Is.EqualTo(QuoteStatus.AwaitingDecision));
 
-        var completion = Complete(chargeId, 2);
+        var wrongLock = Guid.NewGuid();
+        await transport.SendAsync(Complete(wrongLock, 2, Guid.NewGuid()));
+        Assert.That(await Poll(), Is.True);
+        Assert.That(await Poll(), Is.False);
+        Assert.That(await receipts.ContainsAsync(wrongLock, default), Is.True);
+        Assert.That(await ledger.FindCurrentChargeAsync(order), Is.Null);
+
+        var completion = Complete(completionId, 2);
         await transport.SendAsync(completion);
         Assert.That(await Poll(), Is.True);
-        Assert.That(await receipts.ContainsAsync(chargeId, default), Is.False);
+        Assert.That(await receipts.ContainsAsync(completionId, default), Is.False);
         Assert.That(await ledger.FindCurrentChargeAsync(order), Is.Null);
         Assert.That(await quotes.TryDecideAsync(quote!.Decide(Guid.NewGuid(), QuoteDecisionType.Approve, null,
             clock.GetUtcNow()), default), Is.True);
         Assert.That(await Poll(), Is.True);
         Assert.That(await Poll(), Is.False);
-        Assert.That(await receipts.ContainsAsync(chargeId, default), Is.True);
+        Assert.That(await receipts.ContainsAsync(completionId, default), Is.True);
         var charge = await ledger.FindCurrentChargeAsync(order);
-        Assert.That(charge?.Status, Is.EqualTo(ChargeStatus.Creating));
+        Assert.That(charge, Is.Not.Null);
+        Assert.That((charge!.Status, charge.QuoteVersion, charge.Amount, charge.Currency),
+            Is.EqualTo((ChargeStatus.Creating, 2, 12m, "BRL")));
 
         var obsolete = Guid.NewGuid();
         await transport.SendAsync(Complete(obsolete, 1));
@@ -112,9 +124,17 @@ public sealed class DynamoDbInboxTests : DynamoDbLocalTests
         Assert.That(await Poll(), Is.True);
         Assert.That(await Poll(), Is.False);
         Assert.That(reader.Reads, Is.EqualTo(2));
-        await transport.VerifyRedriveAsync(completion, chargeId, Poll);
-        Assert.That((await ledger.FindCurrentChargeAsync(order))?.ChargeId, Is.EqualTo(charge!.ChargeId));
-        Assert.That((await ledger.ListChargesAsync(order)).Select(x => x.ChargeId), Is.EqualTo(new[] { charge.ChargeId }));
+        var expired = await ledger.RecordChargeOutcomeAsync(charge.ChargeId, new(ChargeStatus.Expired, "local-provider-order"));
+        Assert.That(expired?.Status, Is.EqualTo(ChargeStatus.Expired));
+        await transport.VerifyRedriveAsync(completion, completionId, Poll);
+
+        var replay = Guid.NewGuid();
+        await transport.SendAsync(Complete(replay, 2));
+        Assert.That(await Poll(), Is.True);
+        Assert.That(await Poll(), Is.False);
+        Assert.That(await receipts.ContainsAsync(replay, default), Is.True);
+        Assert.That(await ledger.FindCurrentChargeAsync(order), Is.EqualTo(expired));
+        Assert.That(await ledger.ListChargesAsync(order), Is.EqualTo(new[] { expired }));
     }
 
     private DynamoDbPaymentLedger Ledger(IQuoteStore quotes, TimeProvider clock) => new(Client, quotes, clock,
