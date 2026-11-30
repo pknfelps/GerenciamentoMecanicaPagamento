@@ -36,7 +36,9 @@ builder.Services.AddSingleton(services => new DynamoDbOutboxStore(services.GetRe
     GetDynamoSetting("IntegrationEventsTable"), services.GetRequiredService<TimeProvider>()));
 if (!resumeOutbox)
 {
+    builder.Services.AddCustomerAuthorization(builder.Configuration);
     CatalogStockHttpReader.Register(builder.Services, builder.Configuration);
+    OrderCustomerHttpAccess.Register(builder.Services, builder.Configuration);
     builder.Services.AddOutbox(builder.Configuration);
     builder.Services.AddInbox(builder.Configuration);
 }
