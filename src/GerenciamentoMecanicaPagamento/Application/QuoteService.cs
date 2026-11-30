@@ -43,7 +43,11 @@ public sealed class QuoteService(IQuoteStore quotes, IReservationReader reservat
             : throw new QuoteFailure(QuoteFailureKind.Conflict, "A versão do orçamento mudou durante a emissão.");
     }
 
-    public async Task<Quote> DecideAsync(DecideQuoteRequest request, CancellationToken cancellationToken = default)
+    public Task<Quote> DecideAsync(DecideQuoteRequest request, CancellationToken cancellationToken = default) =>
+        DecideCoreAsync(quotes, access, clock, request, cancellationToken);
+
+    internal static async Task<Quote> DecideCoreAsync(IQuoteStore quotes, IOrderCustomerAccess access, TimeProvider clock,
+        DecideQuoteRequest request, CancellationToken cancellationToken)
     {
         ValidateVersion(request.OrderId, request.QuoteVersion);
         if (request.CustomerId == Guid.Empty || !Enum.IsDefined(request.Type) ||
@@ -62,19 +66,19 @@ public sealed class QuoteService(IQuoteStore quotes, IReservationReader reservat
                 throw new InvalidOperationException("Resultado inesperado na validação de titularidade.");
         }
 
-        var current = await GetCurrentQuoteAsync(request, cancellationToken);
+        var current = await GetCurrentQuoteAsync(quotes, request, cancellationToken);
         var decided = current.Decide(request.CustomerId, request.Type, request.Comment, clock.GetUtcNow());
         if (ReferenceEquals(current, decided) || await quotes.TryDecideAsync(decided, cancellationToken))
             return decided;
 
-        current = await GetCurrentQuoteAsync(request, cancellationToken);
+        current = await GetCurrentQuoteAsync(quotes, request, cancellationToken);
         if (current.Decision is null)
             throw new QuoteFailure(QuoteFailureKind.Conflict, "O orçamento mudou durante o registro da decisão.");
 
         return current.Decide(request.CustomerId, request.Type, request.Comment, clock.GetUtcNow());
     }
 
-    private async Task<Quote> GetCurrentQuoteAsync(DecideQuoteRequest request, CancellationToken cancellationToken)
+    private static async Task<Quote> GetCurrentQuoteAsync(IQuoteStore quotes, DecideQuoteRequest request, CancellationToken cancellationToken)
     {
         var requested = await quotes.FindAsync(request.OrderId, request.QuoteVersion, cancellationToken);
         if (requested is null)

@@ -3,6 +3,7 @@ using GerenciamentoMecanicaPagamento.Infrastructure.Authentication;
 using Amazon;
 using Amazon.DynamoDBv2;
 using GerenciamentoMecanicaPagamento.Application;
+using GerenciamentoMecanicaPagamento.Endpoints;
 using GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb;
 using GerenciamentoMecanicaPagamento.Infrastructure.Messaging;
 
@@ -52,6 +53,7 @@ if (resumeOutbox)
 
 app.UseAuthentication();
 app.UseAuthorization();
+app.MapQuoteDecisions();
 app.MapHealthChecks("/health/live");
 await app.RunAsync();
 
