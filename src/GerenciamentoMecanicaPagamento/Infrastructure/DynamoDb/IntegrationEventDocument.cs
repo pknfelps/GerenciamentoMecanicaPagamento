@@ -24,7 +24,10 @@ internal static class IntegrationEventDocument
             ["action"] = Text(notification.Action),
             ["received_at"] = Timestamp(receivedAt),
             ["status"] = Text("PENDING"),
-            ["attempt_count"] = Number(0)
+            ["attempt_count"] = Number(0),
+            ["cycle_attempt_count"] = Number(0),
+            ["notification_partition"] = Text(RecordType),
+            ["notification_due_at"] = Timestamp(receivedAt)
         };
         if (notification.ProviderEventId is not null)
             item["provider_event_id"] = Text(notification.ProviderEventId);
@@ -48,11 +51,12 @@ internal static class IntegrationEventDocument
             item["resource_type"].S, item["resource_id"].S, item["action"].S, ReadTimestamp(item["received_at"]), status,
             ReadInteger(item["attempt_count"]), ReadOptionalTime(item, "last_attempt_at"), ReadOptionalId(item, "charge_id"),
             ReadOptionalTime(item, "processed_at"), ReadOptionalId(item, "processing_token"),
-            ReadOptionalTime(item, "lease_expires_at"), item.GetValueOrDefault("last_error_code")?.S);
+            ReadOptionalTime(item, "lease_expires_at"), item.GetValueOrDefault("last_error_code")?.S,
+            item.TryGetValue("cycle_attempt_count", out var cycle) ? ReadInteger(cycle) : 0);
     }
 
     public static Update Finish(string table, NotificationLease lease, DateTimeOffset now, Guid? chargeId, string? errorCode = null,
-        bool retryable = false, ChargeProvider? provider = null)
+        bool retryable = false, ChargeProvider? provider = null, DateTimeOffset? retryAt = null)
     {
         var names = new Dictionary<string, string> { ["#status"] = "status" };
         var values = new DbItem
@@ -89,12 +93,21 @@ internal static class IntegrationEventDocument
             values[":charge"] = Id(id);
         }
 
+        var removing = "processing_token, lease_expires_at";
+        if (retryable && errorCode is not null)
+        {
+            assignments += ", notification_partition = :notification, notification_due_at = :due";
+            values[":due"] = Timestamp(retryAt ?? now);
+        }
+        else
+            removing += ", notification_partition, notification_due_at";
+
         return new Update
         {
             TableName = table,
             Key = Key(lease.EventKey),
             ConditionExpression = condition,
-            UpdateExpression = $"SET {assignments} REMOVE processing_token, lease_expires_at",
+            UpdateExpression = $"SET {assignments} REMOVE {removing}",
             ExpressionAttributeNames = names,
             ExpressionAttributeValues = values
         };

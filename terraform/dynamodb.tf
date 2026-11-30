@@ -17,16 +17,23 @@ locals {
 
   global_secondary_indexes = {
     Charges = {
-      name       = local.charge_history_index
-      hash_key   = "order_id"
-      range_key  = "created_at"
-      projection = "ALL"
+      (local.charge_history_index) = {
+        hash_key   = "order_id"
+        range_key  = "created_at"
+        projection = "ALL"
+      }
     }
     IntegrationEvents = {
-      name       = local.outbox_work_index
-      hash_key   = "outbox_partition"
-      range_key  = "outbox_position"
-      projection = "KEYS_ONLY"
+      (local.outbox_work_index) = {
+        hash_key   = "outbox_partition"
+        range_key  = "outbox_position"
+        projection = "KEYS_ONLY"
+      }
+      NotificationWork = {
+        hash_key   = "notification_partition"
+        range_key  = "notification_due_at"
+        projection = "KEYS_ONLY"
+      }
     }
   }
 
@@ -56,10 +63,16 @@ locals {
       attributes = { charge_id = "S", provider_payment_id = "S" }
     }
     IntegrationEvents = {
-      suffix     = "integration-events"
-      hash_key   = "event_key"
-      range_key  = null
-      attributes = { event_key = "S", outbox_partition = "S", outbox_position = "S" }
+      suffix    = "integration-events"
+      hash_key  = "event_key"
+      range_key = null
+      attributes = {
+        event_key              = "S"
+        outbox_partition       = "S"
+        outbox_position        = "S"
+        notification_partition = "S"
+        notification_due_at    = "S"
+      }
     }
   }
 }
@@ -94,9 +107,9 @@ resource "aws_dynamodb_table" "payment" {
   }
 
   dynamic "global_secondary_index" {
-    for_each = try([local.global_secondary_indexes[each.key]], [])
+    for_each = try(local.global_secondary_indexes[each.key], {})
     content {
-      name            = global_secondary_index.value.name
+      name            = global_secondary_index.key
       projection_type = global_secondary_index.value.projection
 
       key_schema {

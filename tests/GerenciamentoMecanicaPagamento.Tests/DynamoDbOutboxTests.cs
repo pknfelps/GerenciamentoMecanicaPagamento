@@ -135,6 +135,7 @@ public sealed class DynamoDbOutboxTests : DynamoDbLocalTests
     }
 
     [TestCase("OS", "QuoteIssued")]
+    [TestCase("OS", "PaymentConfirmed")]
     [TestCase("CATALOG_STOCK", "QuoteRejected")]
     [Category("AwsEmulator")]
     public async Task TheLocalTransportRecoversFromAMissingQueueAndSendsTheOriginalMessage(string consumer, string type)
@@ -205,6 +206,11 @@ public sealed class DynamoDbOutboxTests : DynamoDbLocalTests
         {
             envelope["operation_id"] = Id(Guid.NewGuid());
             envelope["issued_at"] = Timestamp(clock.Now);
+        }
+        else if (type == "PaymentConfirmed")
+        {
+            envelope["charge_id"] = Id(Guid.NewGuid());
+            envelope["confirmed_at"] = Timestamp(clock.Now);
         }
         else
         {

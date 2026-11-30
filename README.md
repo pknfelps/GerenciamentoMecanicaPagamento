@@ -22,6 +22,12 @@ O reenvio de uma emissão com a mesma versão e o mesmo bloqueio recupera a prop
 
 O adaptador do Mercado Pago segue na REQ-04.
 
+## Processamento das notificações
+
+O índice esparso `NotificationWork` lista os avisos prontos ou com tentativa expirada. Cada ciclo permite até cinco tentativas. Falhas recuperáveis são reagendadas em 1, 2, 4 e 8 segundos. Para retomar um registro `FAILED`, execute `--resume-notification <event_key>` com a configuração de DynamoDB do ambiente. O comando reagenda o próprio registro e preserva o número total de tentativas.
+
+Defina `Notifications__Enabled=true` quando o adaptador `IPaymentProvider` estiver registrado. O worker usa também `Orders__BaseUrl` e `Orders__ServiceAccountTokenFile` para consultar a versão aprovada e o estado da OS.
+
 ## Armazenamento DynamoDB
 
 O Terraform em `terraform/` define cinco tabelas por ambiente. O índice `ChargesByOrder` lista o histórico de cobranças por `order_id` e `created_at`. Grave `created_at` em UTC ISO 8601, com formato e precisão uniformes, para preservar a ordem cronológica. A cobrança vigente vem de `OrderChargeState` pela chave `order_id`.

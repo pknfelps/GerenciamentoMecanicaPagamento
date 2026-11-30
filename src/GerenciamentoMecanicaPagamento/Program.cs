@@ -8,7 +8,9 @@ using GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb;
 using GerenciamentoMecanicaPagamento.Infrastructure.Messaging;
 
 var resumeOutbox = args is ["--resume-outbox", ..];
-var builder = WebApplication.CreateBuilder(resumeOutbox ? [] : args);
+var resumeNotification = args is ["--resume-notification", ..];
+var commandOnly = resumeOutbox || resumeNotification;
+var builder = WebApplication.CreateBuilder(commandOnly ? [] : args);
 builder.Services.AddWorkloadAuthorization();
 builder.Services.AddHealthChecks();
 builder.Services.AddSingleton<IAmazonDynamoDB>(_ =>
@@ -35,19 +37,22 @@ builder.Services.AddSingleton(services => new DynamoDbInbox(services.GetRequired
     GetDynamoSetting("IntegrationEventsTable")));
 builder.Services.AddSingleton(services => new DynamoDbOutboxStore(services.GetRequiredService<IAmazonDynamoDB>(),
     GetDynamoSetting("IntegrationEventsTable"), services.GetRequiredService<TimeProvider>()));
-if (!resumeOutbox)
+if (!commandOnly)
 {
     builder.Services.AddCustomerAuthorization(builder.Configuration);
     CatalogStockHttpReader.Register(builder.Services, builder.Configuration);
     OrderCustomerHttpAccess.Register(builder.Services, builder.Configuration);
     builder.Services.AddOutbox(builder.Configuration);
     builder.Services.AddInbox(builder.Configuration);
+    builder.Services.AddNotificationWorker(builder.Configuration);
 }
 
 await using var app = builder.Build();
-if (resumeOutbox)
+if (commandOnly)
 {
-    Environment.ExitCode = await OutboxRegistration.ResumeAsync(args, app.Services);
+    Environment.ExitCode = resumeOutbox
+        ? await OutboxRegistration.ResumeAsync(args, app.Services)
+        : await NotificationRegistration.ResumeAsync(args, app.Services);
     return;
 }
 

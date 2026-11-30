@@ -48,7 +48,8 @@ public abstract class DynamoDbLocalTests
             BillingMode = BillingMode.PAY_PER_REQUEST,
             AttributeDefinitions =
                 [new("event_key", ScalarAttributeType.S), new("outbox_partition", ScalarAttributeType.S),
-                    new("outbox_position", ScalarAttributeType.S)],
+                    new("outbox_position", ScalarAttributeType.S), new("notification_partition", ScalarAttributeType.S),
+                    new("notification_due_at", ScalarAttributeType.S)],
             KeySchema = [new("event_key", KeyType.HASH)],
             GlobalSecondaryIndexes =
             [
@@ -56,6 +57,12 @@ public abstract class DynamoDbLocalTests
                 {
                     IndexName = DynamoDbOutbox.Index,
                     KeySchema = [new("outbox_partition", KeyType.HASH), new("outbox_position", KeyType.RANGE)],
+                    Projection = new() { ProjectionType = ProjectionType.KEYS_ONLY }
+                },
+                new()
+                {
+                    IndexName = DynamoDbIntegrationEventStore.WorkIndex,
+                    KeySchema = [new("notification_partition", KeyType.HASH), new("notification_due_at", KeyType.RANGE)],
                     Projection = new() { ProjectionType = ProjectionType.KEYS_ONLY }
                 }
             ]

@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 namespace GerenciamentoMecanicaPagamento.Infrastructure;
 
 internal sealed class OrderCustomerHttpAccess(
-    IHttpClientFactory clients, string? ordersTokenFile, string? attendanceTokenFile) : IOrderCustomerAccess
+    IHttpClientFactory clients, string? ordersTokenFile, string? attendanceTokenFile) : IOrderCustomerAccess, IOrderPaymentState
 {
     private const string OrdersClient = "OrdersOwnership";
     private const string AttendanceClient = "AttendanceCustomerStatus";
@@ -20,8 +20,10 @@ internal sealed class OrderCustomerHttpAccess(
     {
         var ordersTokenFile = AddClient(OrdersClient, "Orders");
         var attendanceTokenFile = AddClient(AttendanceClient, "Attendance");
-        services.AddTransient<IOrderCustomerAccess>(provider => new OrderCustomerHttpAccess(
+        services.AddTransient(provider => new OrderCustomerHttpAccess(
             provider.GetRequiredService<IHttpClientFactory>(), ordersTokenFile, attendanceTokenFile));
+        services.AddTransient<IOrderCustomerAccess>(provider => provider.GetRequiredService<OrderCustomerHttpAccess>());
+        services.AddTransient<IOrderPaymentState>(provider => provider.GetRequiredService<OrderCustomerHttpAccess>());
 
         string? AddClient(string name, string section)
         {
@@ -76,6 +78,18 @@ internal sealed class OrderCustomerHttpAccess(
         };
     }
 
+    public async Task<OrderPaymentState?> ReadPaymentStateAsync(Guid orderId, CancellationToken cancellationToken)
+    {
+        var state = await ReadAsync<PaymentStateResponse>(OrdersClient, ordersTokenFile,
+            $"internal/orders/{orderId:D}/payment-state", cancellationToken);
+        if (state is null)
+            return null;
+        if (state.OrderId != orderId || string.IsNullOrWhiteSpace(state.Status) || state.ApprovedQuoteVersion is <= 0)
+            throw InvalidResponse();
+
+        return new(state.Status, state.ApprovedQuoteVersion);
+    }
+
     private async Task<T?> ReadAsync<T>(string clientName, string? tokenFile, string path, CancellationToken cancellationToken)
         where T : class
     {
@@ -113,6 +127,9 @@ internal sealed class OrderCustomerHttpAccess(
 
     private sealed record Ownership([property: JsonPropertyName("order_id")] Guid OrderId,
         [property: JsonPropertyName("customer_id")] Guid CustomerId);
+
+    private sealed record PaymentStateResponse([property: JsonPropertyName("order_id")] Guid OrderId, string Status,
+        [property: JsonPropertyName("approved_quote_version")] int? ApprovedQuoteVersion);
 
     private sealed record Customer(Guid Id, string Status);
 }
