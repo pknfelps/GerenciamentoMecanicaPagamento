@@ -1,3 +1,4 @@
+using GerenciamentoMecanicaPagamento.Infrastructure;
 using GerenciamentoMecanicaPagamento.Infrastructure.Authentication;
 using Amazon;
 using Amazon.DynamoDBv2;
@@ -35,6 +36,7 @@ builder.Services.AddSingleton(services => new DynamoDbOutboxStore(services.GetRe
     GetDynamoSetting("IntegrationEventsTable"), services.GetRequiredService<TimeProvider>()));
 if (!resumeOutbox)
 {
+    CatalogStockHttpReader.Register(builder.Services, builder.Configuration);
     builder.Services.AddOutbox(builder.Configuration);
     builder.Services.AddInbox(builder.Configuration);
 }

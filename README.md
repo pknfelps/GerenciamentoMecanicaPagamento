@@ -20,7 +20,7 @@ O reenvio de uma emissão com a mesma versão e o mesmo bloqueio recupera a prop
 - `IQuoteStore` usa DynamoDB para consultar a última versão ou uma versão específica e gravar a versão ou a decisão junto com o respectivo evento.
 - `IPaymentProvider` define criação e consulta de cobranças. O ID local da cobrança serve de referência externa e chave de idempotência na criação.
 
-A integração HTTP e o adaptador do Mercado Pago seguem nas REQ-03 e REQ-04.
+O adaptador do Mercado Pago segue na REQ-04.
 
 ## Armazenamento DynamoDB
 
@@ -70,4 +70,6 @@ Ative o consumidor com `Inbox__Enabled=true`, `Inbox__Region` e `Inbox__QueueNam
 
 O consumidor usa long polling e confirma a mensagem após aplicar a transação ou identificar que o evento já foi processado ou superado. Mensagens que aguardam uma etapa e mensagens inválidas seguem a visibilidade e o redrive configurados na fila. Use `SAGA_SQS_TEST_MANIFEST` para testar com o perfil local da Saga.
 
-A emissão do orçamento pelo consumidor usa `IReservationReader` para conferir o bloqueio vigente. Habilite o fluxo integrado quando o adaptador HTTP de Catálogo e Estoque estiver disponível. Os testes usam uma leitura de reserva simulada e DynamoDB Local.
+Configure `CatalogStock__BaseUrl` com a URL base HTTPS de Catálogo e Estoque e `CatalogStock__ServiceAccountTokenFile` com o caminho absoluto do token projetado da ServiceAccount de Pagamento para a audiência `mecanica:catalogo-estoque`. O consumidor consulta `GET /internal/reservations/{order_id}` com timeout de dois segundos e lê o token a cada chamada.
+
+Ao consumir `GenerateQuote`, Pagamento exige a reserva da mesma OS em `LOCKED` com o bloqueio da mensagem. A transação de emissão grava a versão, a confirmação `QuoteIssued` na outbox e o recibo da mensagem. Reentregas recuperam a emissão registrada sem reler a reserva. Falhas de leitura ou bloqueios divergentes seguem a política de reentrega da fila.
