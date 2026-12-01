@@ -5,6 +5,10 @@ namespace GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb;
 
 internal static class DynamoDbOutbox
 {
+    public const string RecordType = "OUTBOX";
+    public const string Index = "OutboxWork";
+    public const string Due = "OUTBOX_DUE";
+    public const string Failed = "OUTBOX_FAILED";
     public static TransactWriteItem Pending(string table, string key, string destination, DateTimeOffset createdAt,
         Dictionary<string, AttributeValue> message)
     {
@@ -19,10 +23,12 @@ internal static class DynamoDbOutbox
                 {
                     ["event_key"] = Text(key),
                     ["message_id"] = message["message_id"],
-                    ["record_type"] = Text("OUTBOX"),
+                    ["record_type"] = Text(RecordType),
                     ["status"] = Text("PENDING"),
                     ["destination"] = Text(destination),
                     ["created_at"] = Timestamp(createdAt),
+                    ["outbox_partition"] = Text(Due),
+                    ["outbox_position"] = Timestamp(createdAt),
                     ["attempt_count"] = Number(0),
                     ["message"] = new() { M = message }
                 }

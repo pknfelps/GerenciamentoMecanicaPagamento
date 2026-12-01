@@ -1,0 +1,160 @@
+openapi: 3.0.3
+info:
+  title: Consulta financeira em Pagamento
+  version: 1.0.0
+  description: Orçamento aplicável, cobrança vigente e pagamento confirmado da ordem de serviço.
+servers:
+  - url: /
+    description: Base do ambiente no API Gateway.
+security:
+  - Bearer: []
+paths:
+  /Orders/{order_id}/payment-details:
+    get:
+      operationId: getPaymentDetails
+      summary: Consultar a situação financeira da OS
+      description: >
+        No Gateway, exige o cliente titular com cadastro ativo. Na rede interna, a mesma rota
+        aceita a ServiceAccount do compositor e omite as instruções de pagamento.
+      parameters:
+        - name: order_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: OS encontrada e autorizada. Blocos ficam nulos enquanto não houver os registros correspondentes.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum: [no-store]
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentDetails'
+        '400':
+          description: Identificador da OS inválido.
+        '401':
+          description: Identidade ausente ou inválida.
+        '403':
+          description: Identidade sem permissão ou cadastro do cliente titular inativo.
+        '404':
+          description: OS inexistente ou de outro titular.
+        '503':
+          description: Falha temporária na verificação de acesso ou na leitura.
+components:
+  securitySchemes:
+    Bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT do cliente titular no API Gateway.
+  schemas:
+    PaymentDetails:
+      type: object
+      required: [order_id, quote, charge, payment]
+      properties:
+        order_id:
+          type: string
+          format: uuid
+        quote:
+          $ref: '#/components/schemas/Quote'
+        charge:
+          $ref: '#/components/schemas/Charge'
+        payment:
+          $ref: '#/components/schemas/Payment'
+        payment_instructions:
+          type: object
+          description: Presente apenas para o cliente titular enquanto a cobrança estiver pagável.
+          required: [qr_data]
+          properties:
+            qr_data:
+              type: string
+              description: Conteúdo do QR dinâmico da cobrança vigente.
+    Quote:
+      type: object
+      nullable: true
+      required: [version, status, issued_at, currency, items, total, decision]
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        status:
+          type: string
+          enum: [AWAITING_DECISION, APPROVED, REJECTED, CHANGES_REQUESTED]
+        issued_at:
+          type: string
+          format: date-time
+        currency:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/QuoteItem'
+        total:
+          type: number
+        decision:
+          type: object
+          nullable: true
+          required: [recorded_at, comment]
+          properties:
+            recorded_at:
+              type: string
+              format: date-time
+            comment:
+              type: string
+              nullable: true
+    QuoteItem:
+      type: object
+      required: [type, description, quantity, unit_price, subtotal]
+      properties:
+        type:
+          type: string
+          enum: [SERVICE, MATERIAL]
+        description:
+          type: string
+        quantity:
+          type: integer
+        unit_price:
+          type: number
+        subtotal:
+          type: number
+    Charge:
+      type: object
+      nullable: true
+      required: [charge_id, quote_version, status, amount, currency]
+      properties:
+        charge_id:
+          type: string
+          format: uuid
+        quote_version:
+          type: integer
+          minimum: 1
+        status:
+          type: string
+          enum: [CREATING, CREATION_FAILED, PENDING, PAID, EXPIRED, CANCELLED, REFUNDED]
+        amount:
+          type: number
+        currency:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+    Payment:
+      type: object
+      nullable: true
+      required: [status, confirmed_at]
+      properties:
+        status:
+          type: string
+          enum: [APPROVED]
+        confirmed_at:
+          type: string
+          format: date-time
+        method:
+          type: string
+          nullable: true

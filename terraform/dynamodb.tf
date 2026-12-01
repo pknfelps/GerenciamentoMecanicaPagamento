@@ -13,6 +13,29 @@ locals {
   aws_region           = "us-east-1"
   table_prefix         = "mecanica-${var.environment}-pagamento"
   charge_history_index = "ChargesByOrder"
+  outbox_work_index    = "OutboxWork"
+
+  global_secondary_indexes = {
+    Charges = {
+      (local.charge_history_index) = {
+        hash_key   = "order_id"
+        range_key  = "created_at"
+        projection = "ALL"
+      }
+    }
+    IntegrationEvents = {
+      (local.outbox_work_index) = {
+        hash_key   = "outbox_partition"
+        range_key  = "outbox_position"
+        projection = "KEYS_ONLY"
+      }
+      NotificationWork = {
+        hash_key   = "notification_partition"
+        range_key  = "notification_due_at"
+        projection = "KEYS_ONLY"
+      }
+    }
+  }
 
   tables = {
     Quotes = {
@@ -40,10 +63,16 @@ locals {
       attributes = { charge_id = "S", provider_payment_id = "S" }
     }
     IntegrationEvents = {
-      suffix     = "integration-events"
-      hash_key   = "event_key"
-      range_key  = null
-      attributes = { event_key = "S" }
+      suffix    = "integration-events"
+      hash_key  = "event_key"
+      range_key = null
+      attributes = {
+        event_key              = "S"
+        outbox_partition       = "S"
+        outbox_position        = "S"
+        notification_partition = "S"
+        notification_due_at    = "S"
+      }
     }
   }
 }
@@ -78,18 +107,18 @@ resource "aws_dynamodb_table" "payment" {
   }
 
   dynamic "global_secondary_index" {
-    for_each = each.key == "Charges" ? [local.charge_history_index] : []
+    for_each = try(local.global_secondary_indexes[each.key], {})
     content {
-      name            = global_secondary_index.value
-      projection_type = "ALL"
+      name            = global_secondary_index.key
+      projection_type = global_secondary_index.value.projection
 
       key_schema {
-        attribute_name = "order_id"
+        attribute_name = global_secondary_index.value.hash_key
         key_type       = "HASH"
       }
 
       key_schema {
-        attribute_name = "created_at"
+        attribute_name = global_secondary_index.value.range_key
         key_type       = "RANGE"
       }
     }

@@ -11,9 +11,11 @@ public interface IIntegrationEventStore
 {
     Task<IntegrationEvent> RegisterAsync(ProviderNotification notification, CancellationToken cancellationToken = default);
     Task<IntegrationEvent?> FindAsync(string eventKey, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<string>> FindDueAsync(int limit, CancellationToken cancellationToken = default);
+    Task<bool> TryResumeAsync(string eventKey, CancellationToken cancellationToken = default);
     Task<IntegrationEvent?> TryAcquireAsync(string eventKey, TimeSpan leaseDuration, bool resumeFailed = false,
         CancellationToken cancellationToken = default);
     Task<bool> TryCompleteAsync(NotificationLease lease, Guid? chargeId = null, CancellationToken cancellationToken = default);
     Task<bool> TryFailAsync(NotificationLease lease, string errorCode, bool retryable, Guid? chargeId = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default, DateTimeOffset? retryAt = null);
 }

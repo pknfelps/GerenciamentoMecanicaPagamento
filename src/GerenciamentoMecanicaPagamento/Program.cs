@@ -1,9 +1,17 @@
+using GerenciamentoMecanicaPagamento.Infrastructure;
+using GerenciamentoMecanicaPagamento.Infrastructure.Authentication;
 using Amazon;
 using Amazon.DynamoDBv2;
 using GerenciamentoMecanicaPagamento.Application;
+using GerenciamentoMecanicaPagamento.Endpoints;
 using GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb;
+using GerenciamentoMecanicaPagamento.Infrastructure.Messaging;
 
-var builder = WebApplication.CreateBuilder(args);
+var resumeOutbox = args is ["--resume-outbox", ..];
+var resumeNotification = args is ["--resume-notification", ..];
+var commandOnly = resumeOutbox || resumeNotification;
+var builder = WebApplication.CreateBuilder(commandOnly ? [] : args);
+builder.Services.AddWorkloadAuthorization();
 builder.Services.AddHealthChecks();
 builder.Services.AddSingleton<IAmazonDynamoDB>(_ =>
     new AmazonDynamoDBClient(RegionEndpoint.GetBySystemName(GetDynamoSetting("Region"))));
@@ -25,9 +33,36 @@ builder.Services.AddSingleton<IIntegrationEventStore>(services =>
     new DynamoDbIntegrationEventStore(services.GetRequiredService<IAmazonDynamoDB>(),
         GetDynamoSetting("IntegrationEventsTable"), services.GetRequiredService<TimeProvider>()));
 
-var app = builder.Build();
+builder.Services.AddSingleton(services => new DynamoDbInbox(services.GetRequiredService<IAmazonDynamoDB>(),
+    GetDynamoSetting("IntegrationEventsTable")));
+builder.Services.AddSingleton(services => new DynamoDbOutboxStore(services.GetRequiredService<IAmazonDynamoDB>(),
+    GetDynamoSetting("IntegrationEventsTable"), services.GetRequiredService<TimeProvider>()));
+if (!commandOnly)
+{
+    builder.Services.AddCustomerAuthorization(builder.Configuration);
+    CatalogStockHttpReader.Register(builder.Services, builder.Configuration);
+    OrderCustomerHttpAccess.Register(builder.Services, builder.Configuration);
+    builder.Services.AddScoped<PaymentDetailsReader>();
+    builder.Services.AddOutbox(builder.Configuration);
+    builder.Services.AddInbox(builder.Configuration);
+    builder.Services.AddNotificationWorker(builder.Configuration);
+}
+
+await using var app = builder.Build();
+if (commandOnly)
+{
+    Environment.ExitCode = resumeOutbox
+        ? await OutboxRegistration.ResumeAsync(args, app.Services)
+        : await NotificationRegistration.ResumeAsync(args, app.Services);
+    return;
+}
+
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapQuoteDecisions();
+app.MapPaymentDetails();
 app.MapHealthChecks("/health/live");
-app.Run();
+await app.RunAsync();
 
 string GetDynamoSetting(string name) =>
     builder.Configuration[$"DynamoDb:{name}"] is { Length: > 0 } value

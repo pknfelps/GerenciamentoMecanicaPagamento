@@ -20,7 +20,13 @@ O reenvio de uma emissão com a mesma versão e o mesmo bloqueio recupera a prop
 - `IQuoteStore` usa DynamoDB para consultar a última versão ou uma versão específica e gravar a versão ou a decisão junto com o respectivo evento.
 - `IPaymentProvider` define criação e consulta de cobranças. O ID local da cobrança serve de referência externa e chave de idempotência na criação.
 
-A integração HTTP, a publicação em SQS e o adaptador do Mercado Pago seguem nas REQ-03 e REQ-04.
+O adaptador do Mercado Pago segue na REQ-04.
+
+## Processamento das notificações
+
+O índice esparso `NotificationWork` lista os avisos prontos ou com tentativa expirada. Cada ciclo permite até cinco tentativas. Falhas recuperáveis são reagendadas em 1, 2, 4 e 8 segundos. Para retomar um registro `FAILED`, execute `--resume-notification <event_key>` com a configuração de DynamoDB do ambiente. O comando reagenda o próprio registro e preserva o número total de tentativas.
+
+Defina `Notifications__Enabled=true` quando o adaptador `IPaymentProvider` estiver registrado. O worker usa também `Orders__BaseUrl` e `Orders__ServiceAccountTokenFile` para consultar a versão aprovada e o estado da OS.
 
 ## Armazenamento DynamoDB
 
@@ -38,6 +44,20 @@ Uma quitação válida registra a tentativa, marca a cobrança vigente como paga
 
 `IntegrationEvents` também registra os avisos do provedor por `event_key`. Uma gravação condicional preserva o primeiro recebimento. O token e o prazo da tentativa controlam a aquisição, a conclusão e a retomada. Quando um aviso altera cobrança ou tentativa, o serviço grava a conclusão ou a falha do aviso na mesma transação dos efeitos financeiros.
 
+## Publicador da outbox
+
+`IntegrationEvents` usa o índice esparso `OutboxWork`. A posição ordena os registros pendentes pelo instante da próxima tentativa ou de expiração da tentativa ativa. Em `FAILED`, a posição é o `message_id` usado na retomada. Cada tentativa adquire o registro por uma atualização condicional na tabela.
+
+Com o índice provisionado e ativo, habilite o publicador com `Outbox__Enabled=true` e configure `Outbox__Region`, `Outbox__QueueNames__OS` e `Outbox__QueueNames__CATALOG_STOCK` com a região e os nomes dos destinos. Os nomes vêm do mapa de roteamento da Infraestrutura. O workload usa as credenciais AWS de execução.
+
+Após confirmação do SQS, o registro fica em `PUBLISHED`. As cinco tentativas usam o mesmo `message_id`, com intervalos de um, dois, quatro e oito segundos após falhas. Para reagendar um registro em `FAILED`, use o comando abaixo com as configurações DynamoDB do ambiente.
+
+~~~bash
+dotnet run --project src/GerenciamentoMecanicaPagamento --no-launch-profile -- --resume-outbox <message-id>
+~~~
+
+Os testes do publicador usam o DynamoDB Local. Para exercitar também o envio ao SQS, defina `SAGA_SQS_TEST_MANIFEST` com o caminho do `endpoints.json` gerado pelo perfil Docker da Saga em Infraestrutura.
+
 ## Build e execução local
 
 Com o SDK .NET 10, execute na raiz do repositório.
@@ -49,3 +69,13 @@ dotnet run --project src/GerenciamentoMecanicaPagamento --no-launch-profile -- -
 ```
 
 O host responde em `GET /health/live`. Para rodar a suíte completa, mantenha o Docker disponível. Os testes de persistência sobem um container descartável do DynamoDB Local e verificam as consultas, a revisão, as transações e as decisões concorrentes.
+
+## Consumidor SQS
+
+Ative o consumidor com `Inbox__Enabled=true`, `Inbox__Region` e `Inbox__QueueName`, usando o nome da fila de entrada deste serviço. Quando os dois processos estiverem ativos, configure a mesma região para `Inbox` e `Outbox`.
+
+O consumidor usa long polling e confirma a mensagem após aplicar a transação ou identificar que o evento já foi processado ou superado. Mensagens que aguardam uma etapa e mensagens inválidas seguem a visibilidade e o redrive configurados na fila. Use `SAGA_SQS_TEST_MANIFEST` para testar com o perfil local da Saga.
+
+Configure `CatalogStock__BaseUrl` com a URL base HTTPS de Catálogo e Estoque e `CatalogStock__ServiceAccountTokenFile` com o caminho absoluto do token projetado da ServiceAccount de Pagamento para a audiência `mecanica:catalogo-estoque`. O consumidor consulta `GET /internal/reservations/{order_id}` com timeout de dois segundos e lê o token a cada chamada.
+
+Ao consumir `GenerateQuote`, Pagamento exige a reserva da mesma OS em `LOCKED` com o bloqueio da mensagem. A transação de emissão grava a versão, a confirmação `QuoteIssued` na outbox e o recibo da mensagem. Reentregas recuperam a emissão registrada sem reler a reserva. Falhas de leitura ou bloqueios divergentes seguem a política de reentrega da fila.

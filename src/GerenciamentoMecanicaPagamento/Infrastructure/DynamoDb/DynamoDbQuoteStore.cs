@@ -43,7 +43,7 @@ internal sealed class DynamoDbQuoteStore(IAmazonDynamoDB client, string quotesTa
         return response.Items is { Count: > 0 } ? QuoteDocument.Read(response.Items[0]) : null;
     }
 
-    public Task<bool> TryIssueAsync(Quote quote, int? expectedLatestVersion, CancellationToken cancellationToken)
+    public Task<bool> TryIssueAsync(Quote quote, int? expectedLatestVersion, CancellationToken cancellationToken, Guid? messageId = null)
     {
         if (quote.Status != QuoteStatus.AwaitingDecision || expectedLatestVersion is <= HeadVersion ||
             quote.Version <= (expectedLatestVersion ?? HeadVersion))
@@ -88,6 +88,8 @@ internal sealed class DynamoDbQuoteStore(IAmazonDynamoDB client, string quotesTa
                 ConditionExpression = "attribute_not_exists(order_id)"
             }
         });
+        if (messageId is Guid incoming)
+            writes.Add(DynamoDbInbox.PutReceipt(eventsTable, incoming, quote.OrderId));
         writes.Add(QuoteOutbox.Pending(eventsTable, quote));
         return WriteAsync(writes, cancellationToken);
     }

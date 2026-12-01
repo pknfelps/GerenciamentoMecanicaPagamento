@@ -4,7 +4,11 @@ namespace GerenciamentoMecanicaPagamento.Application;
 
 public sealed class QuoteService(IQuoteStore quotes, IReservationReader reservations, IOrderCustomerAccess access, TimeProvider clock)
 {
-    public async Task<Quote> IssueAsync(IssueQuoteRequest request, CancellationToken cancellationToken = default)
+    public Task<Quote> IssueAsync(IssueQuoteRequest request, CancellationToken cancellationToken = default) =>
+        IssueCoreAsync(quotes, reservations, clock, request, null, cancellationToken);
+
+    internal static async Task<Quote> IssueCoreAsync(IQuoteStore quotes, IReservationReader reservations, TimeProvider clock,
+        IssueQuoteRequest request, Guid? messageId, CancellationToken cancellationToken)
     {
         ValidateVersion(request.OrderId, request.QuoteVersion);
         if (request.OperationId == Guid.Empty)
@@ -30,7 +34,7 @@ public sealed class QuoteService(IQuoteStore quotes, IReservationReader reservat
                 "A reserva da OS precisa estar bloqueada pela operação informada.");
 
         var quote = BuildQuote(request, reservation, clock.GetUtcNow());
-        if (await quotes.TryIssueAsync(quote, latest?.Version, cancellationToken))
+        if (await quotes.TryIssueAsync(quote, latest?.Version, cancellationToken, messageId))
             return quote;
 
         existing = await quotes.FindAsync(request.OrderId, request.QuoteVersion, cancellationToken);
@@ -39,7 +43,11 @@ public sealed class QuoteService(IQuoteStore quotes, IReservationReader reservat
             : throw new QuoteFailure(QuoteFailureKind.Conflict, "A versão do orçamento mudou durante a emissão.");
     }
 
-    public async Task<Quote> DecideAsync(DecideQuoteRequest request, CancellationToken cancellationToken = default)
+    public Task<Quote> DecideAsync(DecideQuoteRequest request, CancellationToken cancellationToken = default) =>
+        DecideCoreAsync(quotes, access, clock, request, cancellationToken);
+
+    internal static async Task<Quote> DecideCoreAsync(IQuoteStore quotes, IOrderCustomerAccess access, TimeProvider clock,
+        DecideQuoteRequest request, CancellationToken cancellationToken)
     {
         ValidateVersion(request.OrderId, request.QuoteVersion);
         if (request.CustomerId == Guid.Empty || !Enum.IsDefined(request.Type) ||
@@ -58,19 +66,19 @@ public sealed class QuoteService(IQuoteStore quotes, IReservationReader reservat
                 throw new InvalidOperationException("Resultado inesperado na validação de titularidade.");
         }
 
-        var current = await GetCurrentQuoteAsync(request, cancellationToken);
+        var current = await GetCurrentQuoteAsync(quotes, request, cancellationToken);
         var decided = current.Decide(request.CustomerId, request.Type, request.Comment, clock.GetUtcNow());
         if (ReferenceEquals(current, decided) || await quotes.TryDecideAsync(decided, cancellationToken))
             return decided;
 
-        current = await GetCurrentQuoteAsync(request, cancellationToken);
+        current = await GetCurrentQuoteAsync(quotes, request, cancellationToken);
         if (current.Decision is null)
             throw new QuoteFailure(QuoteFailureKind.Conflict, "O orçamento mudou durante o registro da decisão.");
 
         return current.Decide(request.CustomerId, request.Type, request.Comment, clock.GetUtcNow());
     }
 
-    private async Task<Quote> GetCurrentQuoteAsync(DecideQuoteRequest request, CancellationToken cancellationToken)
+    private static async Task<Quote> GetCurrentQuoteAsync(IQuoteStore quotes, DecideQuoteRequest request, CancellationToken cancellationToken)
     {
         var requested = await quotes.FindAsync(request.OrderId, request.QuoteVersion, cancellationToken);
         if (requested is null)

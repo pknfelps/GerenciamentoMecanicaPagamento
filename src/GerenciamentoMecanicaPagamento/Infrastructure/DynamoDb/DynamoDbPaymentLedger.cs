@@ -86,8 +86,10 @@ internal sealed partial class DynamoDbPaymentLedger(IAmazonDynamoDB client, IQuo
             var insertState = OrderKey(request.OrderId);
             insertState["initial_charge_id"] = Id(charge.ChargeId);
             insertState["current_charge_id"] = Id(charge.ChargeId);
-            if (await CommitAsync([PutCharge(charge), PutVersion(tables.OrderChargeState, insertState, "order_id", null)],
-                cancellationToken))
+            List<TransactWriteItem> writes = [PutCharge(charge), PutVersion(tables.OrderChargeState, insertState, "order_id", null)];
+            if (request.MessageId is Guid incoming)
+                writes.Add(DynamoDbInbox.PutReceipt(tables.Events, incoming, request.OrderId));
+            if (await CommitAsync(writes, cancellationToken))
                 return charge;
         }
 

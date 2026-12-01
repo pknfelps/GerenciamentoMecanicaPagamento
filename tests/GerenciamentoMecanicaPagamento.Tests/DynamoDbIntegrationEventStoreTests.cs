@@ -2,6 +2,9 @@ using Amazon.DynamoDBv2.Model;
 using GerenciamentoMecanicaPagamento.Application;
 using GerenciamentoMecanicaPagamento.Domain;
 using GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb;
+using GerenciamentoMecanicaPagamento.Infrastructure.Messaging;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace GerenciamentoMecanicaPagamento.Tests;
 
@@ -306,6 +309,140 @@ public sealed class DynamoDbIntegrationEventStoreTests : DynamoDbLocalTests
         Assert.That((await events.FindAsync(lease.EventKey))!.Status, Is.EqualTo(IntegrationEventStatus.Processed));
     }
 
+    [Test]
+    public async Task ProcessorRetriesAtIncreasingIntervalsAndCanResumeTheSameNotification()
+    {
+        var charge = await CreateChargeAsync();
+        var provider = new StubProvider(Credit(charge)) { Unavailable = true };
+        var order = new OrderStateReader(new("WaitingForPayment", charge.QuoteVersion));
+        var processor = new NotificationProcessor(events, provider, ledger, notifications, order, clock);
+        var notice = Notice(charge.Provider.ResourceId!);
+        await events.RegisterAsync(notice);
+        for (var attempt = 1; attempt <= 5; attempt++)
+        {
+            Assert.That(await events.FindDueAsync(200), Does.Contain(notice.EventKey));
+            await processor.ProcessAsync(notice.EventKey, default);
+            var stored = (await events.FindAsync(notice.EventKey))!;
+            Assert.That(stored.AttemptCount, Is.EqualTo(attempt));
+            Assert.That(stored.CycleAttemptCount, Is.EqualTo(attempt));
+            Assert.That(stored.LastErrorCode, Is.EqualTo("verification_unavailable"));
+            Assert.That(stored.Status, Is.EqualTo(attempt == 5 ? IntegrationEventStatus.Failed : IntegrationEventStatus.Pending));
+            Assert.That(await events.FindDueAsync(200), Does.Not.Contain(notice.EventKey));
+            await processor.ProcessAsync(notice.EventKey, default);
+            Assert.That(provider.Calls, Is.EqualTo(attempt));
+            clock.Advance(TimeSpan.FromSeconds(1 << (attempt - 1)));
+        }
+
+        Assert.That(await events.TryResumeAsync(notice.EventKey), Is.True);
+        Assert.That(await events.TryResumeAsync(notice.EventKey), Is.False);
+        provider.Unavailable = false;
+        await processor.ProcessAsync(notice.EventKey, default);
+        var completed = (await events.FindAsync(notice.EventKey))!;
+        Assert.That((completed.Status, completed.AttemptCount, completed.CycleAttemptCount, completed.ChargeId),
+            Is.EqualTo((IntegrationEventStatus.Processed, 6, 1, (Guid?)charge.ChargeId)));
+        Assert.That(await events.FindDueAsync(200), Does.Not.Contain(notice.EventKey));
+        Assert.That((await ledger.FindChargeAsync(charge.ChargeId))!.Status, Is.EqualTo(ChargeStatus.Paid));
+        Assert.That((await ReadEventItemAsync(ConfirmationKey(charge)))["message"].M["message_type"].S, Is.EqualTo("PaymentConfirmed"));
+
+        var confirmation = await ReadEventItemAsync(ConfirmationKey(charge));
+        var repeated = Notice(charge.Provider.ResourceId!);
+        await events.RegisterAsync(repeated);
+        await processor.ProcessAsync(repeated.EventKey, default);
+        var originalConfirmation = await ReadEventItemAsync(ConfirmationKey(charge));
+        Assert.That((await events.FindAsync(repeated.EventKey))!.Status, Is.EqualTo(IntegrationEventStatus.Processed));
+        Assert.That(originalConfirmation["message"].M["charge_id"].S, Is.EqualTo(charge.ChargeId.ToString("D")));
+        Assert.That(originalConfirmation["message_id"].S, Is.EqualTo(confirmation["message_id"].S));
+        Assert.That((await ledger.ListPaymentsAsync(charge.ChargeId)).Single().Status, Is.EqualTo(PaymentStatus.Approved));
+        Assert.That(order.Calls, Is.EqualTo(1));
+    }
+
+    [Test]
+    public async Task HostedWorkerPicksUpAnIndexedNotificationWithTheRegisteredAdapters()
+    {
+        var charge = await CreateChargeAsync();
+        var notice = Notice(charge.Provider.ResourceId!);
+        await events.RegisterAsync(notice);
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Notifications:Enabled"] = "true";
+        builder.Services.AddSingleton(events);
+        builder.Services.AddSingleton(ledger);
+        builder.Services.AddSingleton(notifications);
+        builder.Services.AddSingleton<TimeProvider>(clock);
+        builder.Services.AddSingleton<IPaymentProvider>(new StubProvider(Credit(charge)));
+        builder.Services.AddSingleton<IOrderPaymentState>(new OrderStateReader(new("WaitingForPayment", charge.QuoteVersion)));
+        builder.Services.AddNotificationWorker(builder.Configuration);
+        using var worker = builder.Build();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await worker.StartAsync(deadline.Token);
+        try
+        {
+            while ((await events.FindAsync(notice.EventKey, deadline.Token))!.Status != IntegrationEventStatus.Processed)
+                await Task.Delay(TimeSpan.FromMilliseconds(50), deadline.Token);
+            Assert.That((await ledger.FindChargeAsync(charge.ChargeId))!.Status, Is.EqualTo(ChargeStatus.Paid));
+        }
+        finally
+        {
+            await worker.StopAsync();
+        }
+    }
+
+    [Test]
+    public async Task ExpiredFifthLeaseStopsWithoutAnotherAttempt()
+    {
+        var notice = Notice("local-abandoned");
+        await events.RegisterAsync(notice);
+        for (var attempt = 1; attempt <= 5; attempt++)
+        {
+            var claimed = (await events.TryAcquireAsync(notice.EventKey, LeaseDuration))!;
+            Assert.That(claimed.CycleAttemptCount, Is.EqualTo(attempt));
+            clock.Advance(LeaseDuration);
+        }
+
+        Assert.That(await events.FindDueAsync(200), Does.Contain(notice.EventKey));
+        Assert.That(await events.TryAcquireAsync(notice.EventKey, LeaseDuration), Is.Null);
+        var failed = (await events.FindAsync(notice.EventKey))!;
+        Assert.That(failed.Status, Is.EqualTo(IntegrationEventStatus.Failed));
+        Assert.That(failed.AttemptCount, Is.EqualTo(5));
+        Assert.That(await events.FindDueAsync(200), Does.Not.Contain(notice.EventKey));
+    }
+
+    [TestCase("wrong-resource", IntegrationEventStatus.Failed, null)]
+    [TestCase("wrong-amount", IntegrationEventStatus.Failed, PaymentStatus.ReviewRequired)]
+    [TestCase("wrong-currency", IntegrationEventStatus.Failed, PaymentStatus.ReviewRequired)]
+    [TestCase("wrong-version", IntegrationEventStatus.Processed, PaymentStatus.ReviewRequired)]
+    [TestCase("awaiting-credit", IntegrationEventStatus.Processed, PaymentStatus.Pending)]
+    public async Task ProcessorRequiresLinkedAccreditedFundsAndTheApprovedOrderVersion(
+        string scenario, IntegrationEventStatus expected, PaymentStatus? paymentStatus)
+    {
+        var charge = await CreateChargeAsync();
+        var verified = Credit(charge);
+        verified = scenario switch
+        {
+            "wrong-resource" => verified with { ResourceId = "another-resource" },
+            "wrong-amount" => verified with { PaidAmount = verified.PaidAmount - 1 },
+            "wrong-currency" => verified with { Currency = "USD" },
+            "awaiting-credit" => verified with
+            {
+                Status = "created", PaidAmount = null, QrData = "qr",
+                Transactions = [verified.Transactions[0] with { Status = "created", StatusDetail = null }]
+            },
+            _ => verified
+        };
+        var provider = new StubProvider(verified);
+        var order = new OrderStateReader(new("WaitingForPayment", scenario == "wrong-version" ? 2 : charge.QuoteVersion));
+        var processor = new NotificationProcessor(events, provider, ledger, notifications, order, clock);
+        var notice = Notice(charge.Provider.ResourceId!);
+        await events.RegisterAsync(notice);
+
+        await processor.ProcessAsync(notice.EventKey, default);
+
+        Assert.That((await events.FindAsync(notice.EventKey))!.Status, Is.EqualTo(expected));
+        Assert.That((await ledger.FindCurrentChargeAsync(charge.OrderId))!.Status, Is.EqualTo(ChargeStatus.Pending));
+        Assert.That((await ledger.FindPaymentAsync(charge.ChargeId, "payment-1"))?.Status, Is.EqualTo(paymentStatus));
+        Assert.That(await ReadEventItemAsync(ConfirmationKey(charge)), Is.Empty);
+        Assert.That(provider.LastResourceId, Is.EqualTo(notice.ResourceId));
+    }
+
     private async Task<Charge> CreateChargeAsync()
     {
         var now = clock.GetUtcNow();
@@ -345,6 +482,34 @@ public sealed class DynamoDbIntegrationEventStoreTests : DynamoDbLocalTests
     {
         var response = await Client.GetItemAsync(EventsTable, IntegrationEventDocument.Key(eventKey), true);
         return response.Item ?? [];
+    }
+
+    private sealed class StubProvider(ProviderOrder response) : IPaymentProvider
+    {
+        public bool Unavailable { get; set; }
+        public int Calls { get; private set; }
+        public string? LastResourceId { get; private set; }
+
+        public Task<ProviderOrder> CreateAsync(ProviderChargeRequest request, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<ProviderOrder> GetAsync(string resourceId, CancellationToken cancellationToken)
+        {
+            Calls++;
+            LastResourceId = resourceId;
+            return Unavailable ? throw new HttpRequestException("Simulated downtime", null, System.Net.HttpStatusCode.ServiceUnavailable)
+                : Task.FromResult(response);
+        }
+    }
+
+    private sealed class OrderStateReader(OrderPaymentState state) : IOrderPaymentState
+    {
+        public int Calls { get; private set; }
+        public Task<OrderPaymentState?> ReadPaymentStateAsync(Guid orderId, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult<OrderPaymentState?>(state);
+        }
     }
 
     private sealed class TestClock : TimeProvider

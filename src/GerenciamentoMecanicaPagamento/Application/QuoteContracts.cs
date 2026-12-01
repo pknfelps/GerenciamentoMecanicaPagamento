@@ -34,7 +34,7 @@ public interface IQuoteStore
 
     // Conditionally insert the version and its QuoteIssued outbox entry in one transaction.
     // The latest issued version must still match the expected value and have status ChangesRequested, if it exists.
-    Task<bool> TryIssueAsync(Quote quote, int? expectedLatestVersion, CancellationToken cancellationToken);
+    Task<bool> TryIssueAsync(Quote quote, int? expectedLatestVersion, CancellationToken cancellationToken, Guid? messageId = null);
 
     // Update only the latest version while it awaits a decision. Save the decision event in the same transaction.
     Task<bool> TryDecideAsync(Quote quote, CancellationToken cancellationToken);

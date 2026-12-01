@@ -1,0 +1,146 @@
+openapi: 3.0.3
+info:
+  title: Decisões de orçamento em Pagamento
+  version: 1.0.0
+  description: Operações do cliente titular ativo para decidir a versão vigente do orçamento.
+servers:
+  - url: /
+    description: Base do ambiente no API Gateway.
+security:
+  - Bearer: []
+paths:
+  /Orders/{order_id}/quotes/{quote_version}/decision:
+    patch:
+      operationId: recordQuoteDecision
+      summary: Aprovar ou recusar o orçamento
+      description: Repita a decisão com os mesmos dados na versão vigente para recuperar o resultado registrado.
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+        - $ref: '#/components/parameters/QuoteVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [approved]
+              properties:
+                approved:
+                  type: boolean
+                  description: Use true para aprovar e false para recusar definitivamente.
+      responses:
+        '200':
+          $ref: '#/components/responses/Decision'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /Orders/{order_id}/quotes/{quote_version}/request-changes:
+    post:
+      operationId: requestQuoteChanges
+      summary: Solicitar alterações no orçamento
+      description: Registra o pedido de revisão. Repetir o pedido com o mesmo comentário na versão vigente recupera o resultado original.
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+        - $ref: '#/components/parameters/QuoteVersion'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                comment:
+                  type: string
+                  nullable: true
+                  description: Comentário opcional do cliente para a revisão do orçamento.
+      responses:
+        '200':
+          $ref: '#/components/responses/Decision'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+components:
+  securitySchemes:
+    Bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT de um usuário com o perfil Customer.
+  parameters:
+    OrderId:
+      name: order_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    QuoteVersion:
+      name: quote_version
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+  responses:
+    Decision:
+      description: Decisão registrada ou resultado da repetição idempotente.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Decision'
+    InvalidRequest:
+      description: Identificador, versão ou corpo inválido.
+    Unauthorized:
+      description: Identidade do cliente ausente ou inválida.
+    Forbidden:
+      description: Perfil sem permissão ou cliente titular inativo.
+    NotFound:
+      description: OS inexistente, OS de outro titular ou versão de orçamento inexistente.
+    Conflict:
+      description: A versão está desatualizada ou já recebeu uma decisão com dados diferentes.
+    UnsupportedMediaType:
+      description: O corpo da requisição deve usar JSON.
+    Unavailable:
+      description: Falha temporária ao validar a titularidade ou o cadastro do cliente.
+  schemas:
+    Decision:
+      type: object
+      required: [order_id, quote_version, status, decided_at]
+      properties:
+        order_id:
+          type: string
+          format: uuid
+        quote_version:
+          type: integer
+          format: int32
+          minimum: 1
+        status:
+          type: string
+          enum: [APPROVED, REJECTED, CHANGES_REQUESTED]
+        decided_at:
+          type: string
+          format: date-time
+          description: Data e hora UTC da decisão registrada.

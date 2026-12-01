@@ -1,0 +1,8 @@
+{
+  "message_id": "00000008-1111-4111-8111-111111111111",
+  "message_type": "QuoteApproved",
+  "schema_version": 1,
+  "order_id": "21212121-2121-4121-8121-212121212121",
+  "quote_version": 2,
+  "decided_at": "2026-11-29T13:20:00Z"
+}
