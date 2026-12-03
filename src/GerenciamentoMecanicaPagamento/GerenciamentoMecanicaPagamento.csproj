@@ -8,6 +8,7 @@
     <InternalsVisibleTo Include="GerenciamentoMecanicaPagamento.Tests" />
     <PackageReference Include="AWSSDK.DynamoDBv2" Version="4.1.0.3" />
     <PackageReference Include="AWSSDK.SQS" Version="4.1.0.2" />
+    <PackageReference Include="AWSSDK.SecretsManager" Version="4.1.1.2" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.8" />
   </ItemGroup>
 </Project>

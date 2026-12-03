@@ -1,3 +1,5 @@
+using System.Net;
+
 namespace GerenciamentoMecanicaPagamento.Application;
 
 public interface IPaymentProvider
@@ -18,3 +20,11 @@ public sealed record ProviderOrder(string ResourceId, string ExternalReference, 
 
 public sealed record ProviderTransaction(string PaymentId, string Status, decimal Amount, string Currency,
     string? StatusDetail = null, string? Method = null, DateTimeOffset? ApprovedAt = null);
+
+public enum PaymentProviderFailureKind { Temporary, Rejected, Uncertain }
+
+public sealed class PaymentProviderException(PaymentProviderFailureKind kind, string message, HttpStatusCode? statusCode = null)
+    : HttpRequestException(message, null, statusCode)
+{
+    public PaymentProviderFailureKind Kind { get; } = kind;
+}

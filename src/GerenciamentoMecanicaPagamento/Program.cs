@@ -42,6 +42,7 @@ if (!commandOnly)
     builder.Services.AddCustomerAuthorization(builder.Configuration);
     CatalogStockHttpReader.Register(builder.Services, builder.Configuration);
     OrderCustomerHttpAccess.Register(builder.Services, builder.Configuration);
+    MercadoPagoOrdersClient.Register(builder.Services, builder.Configuration);
     builder.Services.AddScoped<PaymentDetailsReader>();
     builder.Services.AddOutbox(builder.Configuration);
     builder.Services.AddInbox(builder.Configuration);

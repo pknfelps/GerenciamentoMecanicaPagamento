@@ -23,7 +23,9 @@ internal sealed class NotificationProcessor(IIntegrationEventStore events, IPaym
         }
         catch (HttpRequestException error)
         {
-            var retryable = error.StatusCode is null or HttpStatusCode.NotFound or HttpStatusCode.RequestTimeout
+            var retryable = error is PaymentProviderException failure
+                ? failure.Kind != PaymentProviderFailureKind.Rejected
+                : error.StatusCode is null or HttpStatusCode.NotFound or HttpStatusCode.RequestTimeout
                 or HttpStatusCode.TooManyRequests || (int)error.StatusCode.Value >= 500;
             await FailAsync(item, lease, retryable ? "verification_unavailable" : "verification_rejected", retryable,
                 item.ChargeId, cancellationToken);
