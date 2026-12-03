@@ -4,11 +4,12 @@ namespace GerenciamentoMecanicaPagamento.Application;
 
 public interface IPaymentProvider
 {
+    string? ExternalPosId => null;
     Task<ProviderOrder> CreateAsync(ProviderChargeRequest request, CancellationToken cancellationToken);
     Task<ProviderOrder> GetAsync(string resourceId, CancellationToken cancellationToken);
 }
 
-public sealed record ProviderChargeRequest(Guid ChargeId, decimal Amount, string Currency)
+public sealed record ProviderChargeRequest(Guid ChargeId, decimal Amount, string Currency, string? ExternalPosId = null)
 {
     public string ExternalReference => ChargeId.ToString("D");
     public string IdempotencyKey => ExternalReference;

@@ -9,7 +9,8 @@ using GerenciamentoMecanicaPagamento.Infrastructure.Messaging;
 
 var resumeOutbox = args is ["--resume-outbox", ..];
 var resumeNotification = args is ["--resume-notification", ..];
-var commandOnly = resumeOutbox || resumeNotification;
+var replaceCharge = args is ["--replace-charge", ..];
+var commandOnly = resumeOutbox || resumeNotification || replaceCharge;
 var builder = WebApplication.CreateBuilder(commandOnly ? [] : args);
 builder.Services.AddWorkloadAuthorization();
 builder.Services.AddHealthChecks();
@@ -37,12 +38,16 @@ builder.Services.AddSingleton(services => new DynamoDbInbox(services.GetRequired
     GetDynamoSetting("IntegrationEventsTable")));
 builder.Services.AddSingleton(services => new DynamoDbOutboxStore(services.GetRequiredService<IAmazonDynamoDB>(),
     GetDynamoSetting("IntegrationEventsTable"), services.GetRequiredService<TimeProvider>()));
+if (!commandOnly || replaceCharge)
+{
+    OrderCustomerHttpAccess.Register(builder.Services, builder.Configuration);
+    MercadoPagoOrdersClient.Register(builder.Services, builder.Configuration);
+}
+
 if (!commandOnly)
 {
     builder.Services.AddCustomerAuthorization(builder.Configuration);
     CatalogStockHttpReader.Register(builder.Services, builder.Configuration);
-    OrderCustomerHttpAccess.Register(builder.Services, builder.Configuration);
-    MercadoPagoOrdersClient.Register(builder.Services, builder.Configuration);
     builder.Services.AddScoped<PaymentDetailsReader>();
     builder.Services.AddOutbox(builder.Configuration);
     builder.Services.AddInbox(builder.Configuration);
@@ -52,9 +57,12 @@ if (!commandOnly)
 await using var app = builder.Build();
 if (commandOnly)
 {
-    Environment.ExitCode = resumeOutbox
-        ? await OutboxRegistration.ResumeAsync(args, app.Services)
-        : await NotificationRegistration.ResumeAsync(args, app.Services);
+    Environment.ExitCode = args[0] switch
+    {
+        "--resume-outbox" => await OutboxRegistration.ResumeAsync(args, app.Services),
+        "--resume-notification" => await NotificationRegistration.ResumeAsync(args, app.Services),
+        _ => await ChargeReplacementCommand.RunAsync(args, app.Services)
+    };
     return;
 }
 

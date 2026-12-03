@@ -4,6 +4,7 @@ namespace GerenciamentoMecanicaPagamento.Application;
 
 public sealed record StartChargeRequest(Guid OrderId, int QuoteVersion, Guid LockOperationId);
 public sealed record ReplaceChargeRequest(Guid OrderId, Guid PreviousChargeId, Guid NewChargeId, bool OrderAwaitingPayment);
+public sealed record PreparedChargeCreation(Charge Charge, bool IsFirstRequest);
 public sealed record ChargeProviderOutcome(ChargeStatus Status, string? ResourceId = null, string? QrData = null,
     DateTimeOffset? ExpiresAt = null, string? FailureCode = null, ObservedPaymentAttempt? PaymentAttempt = null);
 
@@ -17,6 +18,8 @@ public interface IPaymentLedger
 
     // Start is for ReservationCompleted. A repeat always returns the original charge, even after substitution.
     Task<Charge?> StartChargeAsync(StartChargeRequest request, CancellationToken cancellationToken = default);
+    Task<PreparedChargeCreation?> PrepareChargeCreationAsync(Guid chargeId, string? externalPosId,
+        CancellationToken cancellationToken = default);
     Task<Charge?> ReplaceChargeAsync(ReplaceChargeRequest request, CancellationToken cancellationToken = default);
     Task<Charge?> RecordChargeOutcomeAsync(Guid chargeId, ChargeProviderOutcome outcome, CancellationToken cancellationToken = default);
 

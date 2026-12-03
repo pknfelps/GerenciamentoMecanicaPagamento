@@ -71,6 +71,21 @@ public sealed class MercadoPagoOrdersClientTests
     }
 
     [Test]
+    public async Task CreateUsesTheCheckoutPersistedForTheOriginalRequest()
+    {
+        using var fixture = new Fixture(async (request, cancellationToken) =>
+        {
+            using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+            var pos = json.RootElement.GetProperty("config").GetProperty("qr").GetProperty("external_pos_id").GetString();
+            Assert.That(pos, Is.EqualTo("PREVIOUSPOS"));
+            return Response(HttpStatusCode.Created, OrderJson());
+        });
+
+        var order = await fixture.Provider.CreateAsync(new(ChargeId, 125.40m, "BRL", "PREVIOUSPOS"), default);
+        Assert.That(order.ResourceId, Is.EqualTo(OrderId));
+    }
+
+    [Test]
     public async Task GetReadsTheOrderAndTheFinancialFieldsFromThePayment()
     {
         var body = $$"""

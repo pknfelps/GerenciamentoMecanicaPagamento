@@ -2,7 +2,8 @@ namespace GerenciamentoMecanicaPagamento.Domain;
 
 public enum ChargeStatus { Creating, CreationFailed, Pending, Paid, Expired, Cancelled, Refunded }
 
-public sealed record ChargeProvider(string Name, string? ResourceId = null);
+public sealed record ChargeProvider(string Name, string? ResourceId = null, string? ExternalPosId = null,
+    DateTimeOffset? CreationRequestedAt = null);
 
 public sealed record ChargeRefund(Guid OperationId, string ProviderPaymentId, decimal Amount, DateTimeOffset RequestedAt,
     string? ProviderRefundId = null, DateTimeOffset? ConfirmedAt = null);

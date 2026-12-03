@@ -93,6 +93,32 @@ internal sealed partial class DynamoDbPaymentLedger(IAmazonDynamoDB client, IQuo
         throw ConcurrentChange();
     }
 
+    public async Task<PreparedChargeCreation?> PrepareChargeCreationAsync(Guid chargeId, string? externalPosId,
+        CancellationToken cancellationToken = default)
+    {
+        for (var attempt = 0; attempt < MaxAttempts; attempt++)
+        {
+            var stored = await LoadChargeAsync(chargeId, cancellationToken);
+            if (stored is not { } current)
+                return null;
+            var charge = current.Value;
+            if (charge.Status != ChargeStatus.Creating || charge.Provider.ResourceId is not null ||
+                charge.Provider.CreationRequestedAt.HasValue)
+                return new(charge, false);
+
+            var now = clock.GetUtcNow();
+            var prepared = charge with
+            {
+                Provider = charge.Provider with { ExternalPosId = externalPosId, CreationRequestedAt = now },
+                UpdatedAt = now
+            };
+            if (await CommitAsync([PutCharge(prepared, current.Revision)], cancellationToken))
+                return new(prepared, true);
+        }
+
+        throw ConcurrentChange();
+    }
+
     public async Task<Charge?> ReplaceChargeAsync(ReplaceChargeRequest request, CancellationToken cancellationToken = default)
     {
         if (request.NewChargeId == Guid.Empty || request.NewChargeId == request.PreviousChargeId)

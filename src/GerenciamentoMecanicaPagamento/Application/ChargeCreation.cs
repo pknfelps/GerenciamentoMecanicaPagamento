@@ -4,21 +4,36 @@ namespace GerenciamentoMecanicaPagamento.Application;
 
 internal static class ChargeCreation
 {
+    private static readonly TimeSpan CreateRetryWindow = TimeSpan.FromHours(24);
+
     internal static async Task<bool> TryCompleteAsync(Charge charge, IPaymentProvider provider, IPaymentLedger ledger,
-        CancellationToken cancellationToken)
+        TimeProvider clock, CancellationToken cancellationToken)
     {
         if (charge.Status != ChargeStatus.Creating)
             return true;
+
+        var prepared = await ledger.PrepareChargeCreationAsync(charge.ChargeId, provider.ExternalPosId, cancellationToken);
+        if (prepared is null)
+            return false;
+
+        charge = prepared.Charge;
+        if (charge.Status != ChargeStatus.Creating)
+            return true;
+
+        // The Orders API documents key conflicts within 24 hours. Older requests require reconciliation.
+        if (charge.Provider.ResourceId is null && charge.Provider.CreationRequestedAt is DateTimeOffset requestedAt &&
+            clock.GetUtcNow() - requestedAt >= CreateRetryWindow)
+            return false;
 
         ProviderOrder order;
         try
         {
             order = charge.Provider.ResourceId is { } resource
                 ? await provider.GetAsync(resource, cancellationToken)
-                : await provider.CreateAsync(new(charge.ChargeId, charge.Amount, charge.Currency), cancellationToken);
+                : await provider.CreateAsync(new(charge.ChargeId, charge.Amount, charge.Currency, charge.Provider.ExternalPosId),
+                    cancellationToken);
         }
-        catch (PaymentProviderException error) when (error.Kind == PaymentProviderFailureKind.Rejected &&
-            charge.Provider.ResourceId is null)
+        catch (PaymentProviderException error) when (error.Kind == PaymentProviderFailureKind.Rejected && prepared.IsFirstRequest)
         {
             var reason = error.StatusCode is { } status ? $"provider_http_{(int)status}" : "provider_rejected";
             return await ledger.RecordChargeOutcomeAsync(charge.ChargeId,

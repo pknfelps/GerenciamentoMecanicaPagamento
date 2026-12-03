@@ -86,6 +86,6 @@ internal sealed class PaymentInboxHandler(DynamoDbInbox inbox, IQuoteStore quote
             return false;
         }
 
-        return await ChargeCreation.TryCompleteAsync(charge, provider, charges, cancellationToken);
+        return await ChargeCreation.TryCompleteAsync(charge, provider, charges, clock, cancellationToken);
     }
 }

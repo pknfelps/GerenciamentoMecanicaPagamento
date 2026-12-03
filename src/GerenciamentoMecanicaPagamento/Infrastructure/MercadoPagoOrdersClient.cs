@@ -17,6 +17,7 @@ internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsMan
     string secretId, string externalPosId) : IPaymentProvider
 {
     internal const string ClientName = "MercadoPagoOrders";
+    public string ExternalPosId => externalPosId;
     private const string OrdersPath = "v1/orders";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -72,7 +73,7 @@ internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsMan
                 type = "qr",
                 external_reference = charge.ExternalReference,
                 total_amount = amount,
-                config = new { qr = new { mode = "dynamic", external_pos_id = externalPosId } },
+                config = new { qr = new { mode = "dynamic", external_pos_id = charge.ExternalPosId ?? externalPosId } },
                 transactions = new { payments = new[] { new { amount } } }
             })
         };
