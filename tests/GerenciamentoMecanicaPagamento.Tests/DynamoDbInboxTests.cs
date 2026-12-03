@@ -126,7 +126,7 @@ public sealed class DynamoDbInboxTests : DynamoDbLocalTests
         Assert.That(reader.Reads, Is.EqualTo(2));
         var expired = await ledger.RecordChargeOutcomeAsync(charge.ChargeId, new(ChargeStatus.Expired, "local-provider-order"));
         Assert.That(expired?.Status, Is.EqualTo(ChargeStatus.Expired));
-        await transport.VerifyRedriveAsync(completion, completionId, Poll);
+        await transport.VerifyRedriveAsync(completion, Poll);
 
         var replay = Guid.NewGuid();
         await transport.SendAsync(Complete(replay, 2));
