@@ -31,6 +31,17 @@ internal sealed partial class DynamoDbPaymentLedger
         throw ConcurrentChange();
     }
 
+    private async Task AddAttemptWriteAsync(List<TransactWriteItem> writes, Charge charge, ObservedPaymentAttempt attempt,
+        CancellationToken cancellationToken)
+    {
+        var existing = await LoadPaymentAsync(charge.ChargeId, attempt.Transaction.PaymentId, cancellationToken);
+        if (ShouldRecordAttempt(existing?.Value, attempt.Status))
+        {
+            var payment = BuildPayment(charge, attempt.Transaction, attempt.Status, existing?.Value);
+            writes.Add(PutPayment(payment, existing?.Revision));
+        }
+    }
+
     private static bool IsNonCreditAttempt(ProviderTransaction attempt, PaymentStatus status) =>
         !string.IsNullOrWhiteSpace(attempt.PaymentId) &&
         status is (PaymentStatus.Pending or PaymentStatus.Rejected or PaymentStatus.Expired or PaymentStatus.Cancelled);

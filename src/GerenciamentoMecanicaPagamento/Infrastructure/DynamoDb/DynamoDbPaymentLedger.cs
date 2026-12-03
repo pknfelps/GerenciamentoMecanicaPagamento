@@ -86,10 +86,7 @@ internal sealed partial class DynamoDbPaymentLedger(IAmazonDynamoDB client, IQuo
             var insertState = OrderKey(request.OrderId);
             insertState["initial_charge_id"] = Id(charge.ChargeId);
             insertState["current_charge_id"] = Id(charge.ChargeId);
-            List<TransactWriteItem> writes = [PutCharge(charge), PutVersion(tables.OrderChargeState, insertState, "order_id", null)];
-            if (request.MessageId is Guid incoming)
-                writes.Add(DynamoDbInbox.PutReceipt(tables.Events, incoming, request.OrderId));
-            if (await CommitAsync(writes, cancellationToken))
+            if (await CommitAsync([PutCharge(charge), PutVersion(tables.OrderChargeState, insertState, "order_id", null)], cancellationToken))
                 return charge;
         }
 
@@ -144,16 +141,25 @@ internal sealed partial class DynamoDbPaymentLedger(IAmazonDynamoDB client, IQuo
     public async Task<Charge?> RecordChargeOutcomeAsync(Guid chargeId, ChargeProviderOutcome outcome,
         CancellationToken cancellationToken = default)
     {
+        if (outcome.PaymentAttempt is { } observed && !IsNonCreditAttempt(observed.Transaction, observed.Status))
+            return null;
+
         for (var attempt = 0; attempt < MaxAttempts; attempt++)
         {
             var stored = await LoadChargeAsync(chargeId, cancellationToken);
             if (stored is not { } charge || !CanApply(charge.Value, outcome))
                 return null;
-            var update = ApplyChargeOutcome(charge.Value, outcome);
-            if (ReferenceEquals(update, charge.Value))
-                return charge.Value;
 
-            if (await SaveChargeAsync(update, charge.Revision, cancellationToken))
+            var update = ApplyChargeOutcome(charge.Value, outcome);
+            var unchanged = ReferenceEquals(update, charge.Value);
+            var writes = new List<TransactWriteItem>
+            {
+                unchanged ? CheckCharge(charge) : PutCharge(update, charge.Revision)
+            };
+            if (outcome.PaymentAttempt is { } payment)
+                await AddAttemptWriteAsync(writes, update, payment, cancellationToken);
+
+            if (unchanged && writes.Count == 1 || await CommitAsync(writes, cancellationToken))
                 return update;
         }
 
@@ -241,25 +247,6 @@ internal sealed partial class DynamoDbPaymentLedger(IAmazonDynamoDB client, IQuo
             request.ExclusiveStartKey = page.LastEvaluatedKey;
         } while (request.ExclusiveStartKey is { Count: > 0 });
         return items;
-    }
-
-    private async Task<bool> SaveChargeAsync(Charge charge, int revision, CancellationToken cancellationToken)
-    {
-        try
-        {
-            await client.PutItemAsync(new PutItemRequest
-            {
-                TableName = tables.Charges,
-                Item = WriteCharge(charge, revision + 1),
-                ConditionExpression = "revision = :revision",
-                ExpressionAttributeValues = new() { [":revision"] = Number(revision) }
-            }, cancellationToken);
-            return true;
-        }
-        catch (ConditionalCheckFailedException)
-        {
-            return false;
-        }
     }
 
     private TransactWriteItem PutCharge(Charge charge, int? revision = null) =>
