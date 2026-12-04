@@ -2,6 +2,12 @@
 
 Serviço responsável pelas versões de orçamento, decisões do cliente, cobranças, tentativas de pagamento e registros de notificações do provedor.
 
+## Participação na Saga
+
+Pagamento emite a versão a partir da reserva bloqueada e publica a emissão e a decisão do cliente. A cobrança começa após `ReservationCompleted`. O crédito verificado gera `PaymentConfirmed`, e o encerramento de uma emissão inviável gera `CompensateQuote`.
+
+[Coreografia e diagramas](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/2fdaf555630d2f244d80e1e48ff5a91971c50f6a/docs/arquitetura/saga.md) · [Contratos SQS](contracts/sqs/README.md) · [Perfil local da Saga](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/2fdaf555630d2f244d80e1e48ff5a91971c50f6a/local/saga/README.md)
+
 ## Regras do orçamento
 
 O orçamento parte da reserva bloqueada de Catálogo e Estoque para a OS e operação informadas. A proposta congela as descrições, quantidades e valores da reserva em reais (BRL).
