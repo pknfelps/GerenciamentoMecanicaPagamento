@@ -73,6 +73,16 @@ internal sealed class NotificationProcessor(IIntegrationEventStore events, IPaym
             return;
         }
 
+        if (verified.Status == "refunded")
+        {
+            if (charge.Refund is not { } request || RefundVerification.ReadConfirmed(charge, request, verified) is not { } refund)
+                await FailAsync(item, lease, "refund_verification_required", charge.Refund is not null, chargeId, cancellationToken);
+            else if (await notifications.ConfirmRefundAsync(lease, chargeId, request.OperationId, verified.ResourceId,
+                refund.RefundId, refund.Amount, cancellationToken) is null)
+                await FailAsync(item, lease, "refund_not_applied", true, chargeId, cancellationToken);
+            return;
+        }
+
         if (verified.Status == "processed")
         {
             var credits = verified.ReadAccreditedCredits();
@@ -116,12 +126,6 @@ internal sealed class NotificationProcessor(IIntegrationEventStore events, IPaym
             "canceled" => new ChargeProviderOutcome(ChargeStatus.Cancelled, verified.ResourceId),
             _ => null
         };
-        if (verified.Status == "refunded")
-        {
-            await FailAsync(item, lease, "refund_verification_required", false, chargeId, cancellationToken);
-            return;
-        }
-
         var attempt = verified.Transactions is [var identified] && !string.IsNullOrWhiteSpace(identified.PaymentId)
             ? identified : null;
         var attemptStatus = attempt?.Status switch

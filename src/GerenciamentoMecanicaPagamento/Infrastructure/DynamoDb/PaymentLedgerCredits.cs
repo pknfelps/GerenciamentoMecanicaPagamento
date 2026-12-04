@@ -224,7 +224,7 @@ internal sealed partial class DynamoDbPaymentLedger
         for (var retry = 0; retry < MaxAttempts; retry++)
         {
             var stored = await LoadChargeAsync(chargeId, cancellationToken);
-            if (stored is not { } charge || charge.Value.Provider.ResourceId is null)
+            if (stored is not { } charge || charge.Value.Provider.ResourceId is null || charge.Value.ConfirmedPaymentId is not null)
                 return null;
             if (charge.Value.Refund is { } existing)
                 return existing.ProviderPaymentId == providerPaymentId ? charge.Value : null;
@@ -237,7 +237,8 @@ internal sealed partial class DynamoDbPaymentLedger
 
             var original = await LoadChargeAsync(pointer.CurrentChargeId, cancellationToken);
             if (original is not { } settled || settled.Value is not { Status: ChargeStatus.Paid, ConfirmedPaymentId: not null } ||
-                settled.Value.Provider.ResourceId is null || settled.Value.Provider.ResourceId == charge.Value.Provider.ResourceId)
+                settled.Value.Provider.ResourceId is null || settled.Value.Provider.ResourceId == charge.Value.Provider.ResourceId ||
+                settled.Value.ConfirmedPaymentId == providerPaymentId || settled.Value.QuoteVersion != charge.Value.QuoteVersion)
                 return null;
 
             var now = clock.GetUtcNow();

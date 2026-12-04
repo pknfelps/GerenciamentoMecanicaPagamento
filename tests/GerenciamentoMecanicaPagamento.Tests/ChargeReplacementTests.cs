@@ -302,6 +302,9 @@ public sealed class ChargeReplacementTests : DynamoDbLocalTests
         public Task<ProviderOrder> GetAsync(string resourceId, CancellationToken cancellationToken) =>
             get is null ? throw new AssertionException("Consulta inesperada ao provedor simulado.") : get(resourceId, cancellationToken);
 
+        public Task RefundAsync(string resourceId, string idempotencyKey, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task<ProviderOrder> CancelAsync(string resourceId, string idempotencyKey, CancellationToken cancellationToken)
         {
             Cancellations.Enqueue((resourceId, idempotencyKey));

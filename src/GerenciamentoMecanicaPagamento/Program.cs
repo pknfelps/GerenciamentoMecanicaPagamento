@@ -11,7 +11,8 @@ var resumeOutbox = args is ["--resume-outbox", ..];
 var resumeNotification = args is ["--resume-notification", ..];
 var replaceCharge = args is ["--replace-charge", ..];
 var cancelCharge = args is ["--cancel-charge", ..];
-var commandOnly = resumeOutbox || resumeNotification || replaceCharge || cancelCharge;
+var refundCharge = args is ["--refund-charge", ..];
+var commandOnly = resumeOutbox || resumeNotification || replaceCharge || cancelCharge || refundCharge;
 var builder = WebApplication.CreateBuilder(commandOnly ? [] : args);
 builder.Services.AddWorkloadAuthorization();
 builder.Services.AddHealthChecks();
@@ -42,8 +43,9 @@ builder.Services.AddSingleton(services => new DynamoDbOutboxStore(services.GetRe
 if (!commandOnly || replaceCharge || cancelCharge)
 {
     OrderCustomerHttpAccess.Register(builder.Services, builder.Configuration);
-    MercadoPagoOrdersClient.Register(builder.Services, builder.Configuration);
 }
+if (!commandOnly || replaceCharge || cancelCharge || refundCharge)
+    MercadoPagoOrdersClient.Register(builder.Services, builder.Configuration);
 
 if (!commandOnly)
 {
@@ -64,6 +66,7 @@ if (commandOnly)
         "--resume-outbox" => await OutboxRegistration.ResumeAsync(args, app.Services),
         "--resume-notification" => await NotificationRegistration.ResumeAsync(args, app.Services),
         "--cancel-charge" => await ChargeCancellationCommand.RunAsync(args, app.Services),
+        "--refund-charge" => await ChargeRefundCommand.RunAsync(args, app.Services),
         _ => await ChargeReplacementCommand.RunAsync(args, app.Services)
     };
     return;

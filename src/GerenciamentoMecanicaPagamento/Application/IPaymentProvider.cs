@@ -8,6 +8,7 @@ public interface IPaymentProvider
     Task<ProviderOrder> CreateAsync(ProviderChargeRequest request, CancellationToken cancellationToken);
     Task<ProviderOrder> GetAsync(string resourceId, CancellationToken cancellationToken);
     Task<ProviderOrder> CancelAsync(string resourceId, string idempotencyKey, CancellationToken cancellationToken);
+    Task RefundAsync(string resourceId, string idempotencyKey, CancellationToken cancellationToken);
 }
 
 public sealed record ProviderChargeRequest(Guid ChargeId, decimal Amount, string Currency, string? ExternalPosId = null)
@@ -18,7 +19,8 @@ public sealed record ProviderChargeRequest(Guid ChargeId, decimal Amount, string
 
 public sealed record ProviderOrder(string ResourceId, string ExternalReference, string Status,
     decimal TotalAmount, decimal? PaidAmount, string Currency,
-    IReadOnlyList<ProviderTransaction> Transactions, string? QrData = null, DateTimeOffset? ExpiresAt = null)
+    IReadOnlyList<ProviderTransaction> Transactions, string? QrData = null, DateTimeOffset? ExpiresAt = null,
+    IReadOnlyList<ProviderRefund>? Refunds = null, string? StatusDetail = null)
 {
     // The transaction also checks the current pointer and charge and closes the notification.
     internal const int MaxReviewCredits = 97;
@@ -44,6 +46,8 @@ public sealed record ProviderOrder(string ResourceId, string ExternalReference, 
 
 public sealed record ProviderTransaction(string PaymentId, string Status, decimal Amount, string Currency,
     string? StatusDetail = null, string? Method = null, DateTimeOffset? ApprovedAt = null, decimal? PaidAmount = null);
+
+public sealed record ProviderRefund(string RefundId, string PaymentId, decimal Amount, string Status);
 
 public enum PaymentProviderFailureKind { Temporary, Rejected, Uncertain, ResourceMismatch }
 

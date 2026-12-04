@@ -475,6 +475,9 @@ public sealed class DynamoDbInboxTests : DynamoDbLocalTests
             return create(request, cancellationToken);
         }
 
+        public Task RefundAsync(string resourceId, string idempotencyKey, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task<ProviderOrder> CancelAsync(string resourceId, string idempotencyKey, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 

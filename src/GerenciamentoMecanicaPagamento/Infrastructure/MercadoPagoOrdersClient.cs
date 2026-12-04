@@ -106,17 +106,22 @@ internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsMan
         return order;
     }
 
+    public async Task RefundAsync(string resourceId, string idempotencyKey, CancellationToken cancellationToken)
+    {
+        if (!IsOrderId(resourceId) || !Guid.TryParseExact(idempotencyKey, "D", out var operationId) || operationId == Guid.Empty)
+            throw new PaymentProviderException(PaymentProviderFailureKind.Rejected,
+                "A devolução exige um ID de order e uma chave de idempotência.");
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{OrdersPath}/{resourceId}/refund");
+        request.Headers.Add("X-Idempotency-Key", idempotencyKey);
+        using var response = await SendRequestAsync(request, cancellationToken);
+    }
+
     private async Task<ProviderOrder> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        var token = await ReadAccessTokenAsync(cancellationToken);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        using var response = await SendRequestAsync(request, cancellationToken);
         try
         {
-            using var response = await http.SendAsync(request, cancellationToken);
-            if (!response.IsSuccessStatusCode)
-                throw ResponseFailure(request.Method, response.StatusCode);
-
             var order = await response.Content.ReadFromJsonAsync<OrderResponse>(JsonOptions, cancellationToken);
             return order is null ? throw Unavailable(request.Method) : MapOrder(order);
         }
@@ -128,6 +133,31 @@ internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsMan
             error is HttpRequestException or IOException or JsonException or FormatException or OverflowException or ArgumentOutOfRangeException)
         {
             // The provider body and headers may contain sensitive data.
+            throw Unavailable(request.Method);
+        }
+    }
+
+    private async Task<HttpResponseMessage> SendRequestAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var token = await ReadAccessTokenAsync(cancellationToken);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        try
+        {
+            var response = await http.SendAsync(request, cancellationToken);
+            if (response.IsSuccessStatusCode)
+                return response;
+
+            var error = ResponseFailure(request.Method, response.StatusCode);
+            response.Dispose();
+            throw error;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw Unavailable(request.Method);
+        }
+        catch (Exception error) when (error is not PaymentProviderException && error is HttpRequestException or IOException)
+        {
             throw Unavailable(request.Method);
         }
     }
@@ -180,11 +210,19 @@ internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsMan
             paidAmount = null;
         }
 
+        var refunds = (order.Transactions?.Refunds ?? []).Select(refund =>
+        {
+            if (refund is null || string.IsNullOrWhiteSpace(refund.Id) || string.IsNullOrWhiteSpace(refund.TransactionId) ||
+                string.IsNullOrWhiteSpace(refund.Status) || refund.Amount <= 0m)
+                throw new JsonException();
+            return new ProviderRefund(refund.Id, refund.TransactionId, refund.Amount, refund.Status);
+        }).ToArray();
+
         DateTimeOffset? expiresAt = order.CreatedDate is DateTimeOffset created && order.ExpirationTime is { Length: > 0 } duration
             ? created.Add(XmlConvert.ToTimeSpan(duration))
             : null;
         return new(order.Id, order.ExternalReference, order.Status, order.TotalAmount, paidAmount, order.Currency,
-            transactions, order.TypeResponse?.QrData, expiresAt);
+            transactions, order.TypeResponse?.QrData, expiresAt, refunds, order.StatusDetail);
     }
 
     private static bool IsOrderId(string? id) =>
@@ -211,10 +249,11 @@ internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsMan
         decimal? PaidAmount = null,
         decimal? TotalPaidAmount = null,
         DateTimeOffset? CreatedDate = null, string? ExpirationTime = null, TypeResponse? TypeResponse = null,
-        TransactionsResponse? Transactions = null);
+        TransactionsResponse? Transactions = null, string? StatusDetail = null);
 
     private sealed record TypeResponse(string? QrData = null);
-    private sealed record TransactionsResponse(PaymentResponse?[]? Payments = null);
+    private sealed record TransactionsResponse(PaymentResponse?[]? Payments = null, RefundResponse?[]? Refunds = null);
+    private sealed record RefundResponse(string Id, string TransactionId, decimal Amount, string Status);
 
     private sealed record PaymentResponse(string Id, string Status,
         decimal Amount,

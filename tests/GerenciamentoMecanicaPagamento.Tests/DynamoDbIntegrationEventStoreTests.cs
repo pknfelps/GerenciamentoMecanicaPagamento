@@ -298,7 +298,7 @@ public sealed class DynamoDbIntegrationEventStoreTests : DynamoDbLocalTests
         var current = (await ledger.RecordChargeOutcomeAsync(replacement.ChargeId,
             new(ChargeStatus.Pending, "replacement-resource", "qr")))!;
         await ledger.RecordCreditAsync(charge.ChargeId, Credit(charge), "payment-1", true);
-        await ledger.RecordCreditAsync(current.ChargeId, Credit(current), "payment-1", true);
+        await ledger.RecordCreditAsync(current.ChargeId, Credit(current, "original-payment"), "original-payment", true);
         var planned = (await ledger.PrepareVerifiedRefundAsync(charge.ChargeId, "payment-1"))!.Refund!;
         var lease = await RegisterAndAcquireAsync(resourceId);
 
@@ -710,9 +710,9 @@ public sealed class DynamoDbIntegrationEventStoreTests : DynamoDbLocalTests
             new(ChargeStatus.Pending, $"resource-{charge.ChargeId:D}", "qr")))!;
     }
 
-    private ProviderOrder Credit(Charge charge) =>
+    private ProviderOrder Credit(Charge charge, string paymentId = "payment-1") =>
         new(charge.Provider.ResourceId!, charge.ChargeId.ToString("D"), "processed", charge.Amount, charge.Amount, charge.Currency,
-            [new("payment-1", "processed", charge.Amount, charge.Currency, "accredited", ApprovedAt: clock.GetUtcNow())]);
+            [new(paymentId, "processed", charge.Amount, charge.Currency, "accredited", ApprovedAt: clock.GetUtcNow())]);
 
     private async Task<NotificationLease> RegisterAndAcquireAsync(string resourceId, string provider = "mercado-pago")
     {
@@ -746,6 +746,9 @@ public sealed class DynamoDbIntegrationEventStoreTests : DynamoDbLocalTests
         public string? LastResourceId { get; private set; }
 
         public Task<ProviderOrder> CreateAsync(ProviderChargeRequest request, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task RefundAsync(string resourceId, string idempotencyKey, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
         public Task<ProviderOrder> CancelAsync(string resourceId, string idempotencyKey, CancellationToken cancellationToken) =>
