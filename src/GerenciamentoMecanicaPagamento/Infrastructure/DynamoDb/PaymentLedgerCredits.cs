@@ -76,7 +76,7 @@ internal sealed partial class DynamoDbPaymentLedger
                 return null;
 
             var existing = await LoadPaymentAsync(chargeId, credit.PaymentId, cancellationToken);
-            if (existing?.Value is { Status: PaymentStatus.Approved or PaymentStatus.ReviewRequired or PaymentStatus.Refunded } prior)
+            if (existing?.Value is { HasRecordedCredit: true } prior)
             {
                 if (lease is null)
                     return prior;
@@ -125,6 +125,54 @@ internal sealed partial class DynamoDbPaymentLedger
         throw ConcurrentChange();
     }
 
+    public async Task<bool> RecordCreditsForReviewAsync(NotificationLease lease, Guid chargeId, ProviderOrder order,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(order.ResourceId) ||
+            !Guid.TryParse(order.ExternalReference, out var reference) || reference != chargeId ||
+            order.Status != "processed" || order.ReadAccreditedCredits() is not { Length: >= 2 and <= ProviderOrder.MaxReviewCredits } credits)
+            return false;
+
+        for (var retry = 0; retry < MaxAttempts; retry++)
+        {
+            var stored = await LoadChargeAsync(chargeId, cancellationToken);
+            if (stored is not { } charge || charge.Value.Provider.ResourceId != order.ResourceId)
+                return false;
+
+            var state = await LoadStateAsync(charge.Value.OrderId, cancellationToken) ??
+                throw new InvalidOperationException("A OS da cobrança não tem um registro de cobrança vigente.");
+            var reason = ReviewReasonAfterSettlementOrReplacement(charge.Value, state.CurrentChargeId);
+            var writes = new List<TransactWriteItem> { CheckCurrent(charge.Value.OrderId, state.CurrentChargeId), CheckCharge(charge) };
+
+            var previous = await Task.WhenAll(credits.Select(credit => LoadPaymentAsync(chargeId, credit.PaymentId, cancellationToken)));
+            for (var index = 0; index < credits.Length; index++)
+            {
+                var existing = previous[index];
+                if (existing?.Value.HasRecordedCredit == true)
+                    continue;
+
+                var payment = BuildPayment(charge.Value, credits[index], PaymentStatus.ReviewRequired, existing?.Value,
+                    reason ?? "ambiguous_provider_credit");
+                writes.Add(PutPayment(payment, existing?.Revision));
+            }
+
+            var validAmounts = order.PaidAmount / credits.Length == charge.Value.Amount &&
+                credits.All(credit => order.MatchesIndividualCredit(credit, charge.Value.Amount, charge.Value.Currency));
+            var error = reason is null ? "ambiguous_provider_credit" : null;
+            if (!validAmounts)
+                error = "amount_or_currency_mismatch";
+            switch (await CommitObservationAsync(writes, lease, charge.Value, cancellationToken, error))
+            {
+                case ObservationWrite.Committed:
+                    return true;
+                case ObservationWrite.LeaseLost:
+                    return false;
+            }
+        }
+
+        throw ConcurrentChange();
+    }
+
     private static string? NotificationError(Charge charge, ProviderOrder order, ProviderTransaction credit, string? reviewReason) =>
         reviewReason == "amount_or_currency_mismatch" || !order.MatchesAccreditedPayment(credit, charge.Amount, charge.Currency)
             ? "amount_or_currency_mismatch" : null;
@@ -139,10 +187,8 @@ internal sealed partial class DynamoDbPaymentLedger
 
     private static string? ReviewReason(Charge charge, Guid current, ProviderOrder order, ProviderTransaction credit, bool awaiting)
     {
-        if (charge.ChargeId != current)
-            return "charge_replaced";
-        if (charge.ConfirmedPaymentId is not null)
-            return "additional_credit";
+        if (ReviewReasonAfterSettlementOrReplacement(charge, current) is { } prior)
+            return prior;
         if (!order.MatchesAccreditedPayment(credit, charge.Amount, charge.Currency))
             return "amount_or_currency_mismatch";
         if (!awaiting)
@@ -150,6 +196,9 @@ internal sealed partial class DynamoDbPaymentLedger
         return charge.Status is ChargeStatus.Creating or ChargeStatus.Pending or ChargeStatus.Expired or ChargeStatus.Cancelled
             ? null : "charge_not_payable";
     }
+
+    private static string? ReviewReasonAfterSettlementOrReplacement(Charge charge, Guid current) =>
+        charge.ChargeId != current ? "charge_replaced" : charge.ConfirmedPaymentId is not null ? "additional_credit" : null;
 
     private TransactWriteItem PaymentConfirmed(Charge paid)
     {

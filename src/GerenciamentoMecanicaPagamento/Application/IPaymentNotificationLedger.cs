@@ -13,6 +13,8 @@ public interface IPaymentNotificationLedger
         CancellationToken cancellationToken = default);
     Task<Payment?> RecordCreditAsync(NotificationLease lease, Guid chargeId, ProviderOrder order, string providerPaymentId,
         bool orderAwaitingPayment, CancellationToken cancellationToken = default);
+    Task<bool> RecordCreditsForReviewAsync(NotificationLease lease, Guid chargeId, ProviderOrder order,
+        CancellationToken cancellationToken = default);
     Task<Charge?> ConfirmRefundAsync(NotificationLease lease, Guid chargeId, Guid operationId, string providerResourceId,
         string refundId, decimal amount, CancellationToken cancellationToken = default);
 }

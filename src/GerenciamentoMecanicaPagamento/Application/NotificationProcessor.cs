@@ -75,13 +75,17 @@ internal sealed class NotificationProcessor(IIntegrationEventStore events, IPaym
 
         if (verified.Status == "processed")
         {
-            var credits = verified.Transactions.Where(transaction =>
-                transaction is { Status: "processed", StatusDetail: "accredited" }).Take(2).ToArray();
-            if (credits.Length > 1 || credits is [var invalid] &&
-                (string.IsNullOrWhiteSpace(invalid.PaymentId) ||
-                 verified.Transactions.Count(transaction => transaction.PaymentId == invalid.PaymentId) != 1))
+            var credits = verified.ReadAccreditedCredits();
+            if (credits is null || credits.Length > ProviderOrder.MaxReviewCredits)
             {
-                await FailAsync(item, lease, "ambiguous_provider_credit", false, chargeId, cancellationToken);
+                await FailAsync(item, lease, credits is null ? "ambiguous_provider_credit" : "credit_batch_too_large",
+                    false, chargeId, cancellationToken);
+                return;
+            }
+            if (credits.Length > 1)
+            {
+                if (!await notifications.RecordCreditsForReviewAsync(lease, chargeId, verified, cancellationToken))
+                    await FailAsync(item, lease, "credit_not_applied", true, chargeId, cancellationToken);
                 return;
             }
             if (credits is [var credit])
@@ -137,9 +141,11 @@ internal sealed class NotificationProcessor(IIntegrationEventStore events, IPaym
         ProviderTransaction credit, CancellationToken cancellationToken)
     {
         var matches = verified.MatchesAccreditedPayment(credit, charge.Amount, charge.Currency);
-        // The ledger records mismatched and additional credits for review without consulting OS.
         var awaiting = false;
-        if (matches && charge.ConfirmedPaymentId is null)
+        if (matches && charge.ConfirmedPaymentId is null &&
+            (await ledger.FindCurrentChargeAsync(charge.OrderId, cancellationToken)) is { ConfirmedPaymentId: null } current &&
+            current.ChargeId == charge.ChargeId &&
+            (await ledger.FindPaymentAsync(charge.ChargeId, credit.PaymentId, cancellationToken))?.HasRecordedCredit != true)
         {
             var state = await orders.ReadPaymentStateAsync(charge.OrderId, cancellationToken);
             awaiting = state is { Status: "WaitingForPayment" } && state.ApprovedQuoteVersion == charge.QuoteVersion;

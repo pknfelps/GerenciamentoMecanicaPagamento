@@ -20,10 +20,26 @@ public sealed record ProviderOrder(string ResourceId, string ExternalReference, 
     decimal TotalAmount, decimal? PaidAmount, string Currency,
     IReadOnlyList<ProviderTransaction> Transactions, string? QrData = null, DateTimeOffset? ExpiresAt = null)
 {
+    // The transaction also checks the current pointer and charge and closes the notification.
+    internal const int MaxReviewCredits = 97;
+
+    internal ProviderTransaction[]? ReadAccreditedCredits()
+    {
+        var credits = Transactions.Where(payment => payment is { Status: "processed", StatusDetail: "accredited" }).ToArray();
+        if (credits.Length == 0)
+            return credits;
+
+        var counts = Transactions.ToLookup(payment => payment.PaymentId, StringComparer.Ordinal);
+        return credits.All(payment => !string.IsNullOrWhiteSpace(payment.PaymentId) && counts[payment.PaymentId].Count() == 1)
+            ? credits : null;
+    }
+
     internal bool MatchesAccreditedPayment(ProviderTransaction payment, decimal amount, string currency) =>
+        PaidAmount == amount && MatchesIndividualCredit(payment, amount, currency);
+
+    internal bool MatchesIndividualCredit(ProviderTransaction payment, decimal amount, string currency) =>
         currency == "BRL" && Currency == currency && payment.Currency == currency &&
-        TotalAmount == amount && PaidAmount == amount && payment.Amount == amount &&
-        (payment.PaidAmount is null || payment.PaidAmount == amount);
+        TotalAmount == amount && payment.Amount == amount && (payment.PaidAmount is null || payment.PaidAmount == amount);
 }
 
 public sealed record ProviderTransaction(string PaymentId, string Status, decimal Amount, string Currency,
