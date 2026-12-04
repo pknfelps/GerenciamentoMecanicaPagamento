@@ -193,6 +193,51 @@ public sealed class DynamoDbQuoteStoreTests : DynamoDbLocalTests
         Assert.That(afterRetry!.Status, Is.EqualTo(deciding ? QuoteStatus.Approved : QuoteStatus.AwaitingDecision));
     }
 
+    [Test]
+    public async Task IssuanceAndCompensationCannotBothCommitForTheSameAttempt()
+    {
+        var scenario = new Scenario(store);
+        var issue = scenario.Issue(1);
+        Assert.That(await store.RegisterIssueRequestAsync(issue, default), Is.EqualTo(QuoteIssueStatus.Pending));
+
+        var candidate = new Quote(issue.OrderId, issue.QuoteVersion, issue.OperationId, scenario.Clock.Now, scenario.Items);
+        var issuance = store.TryIssueAsync(candidate, null, default);
+        var compensation = store.TryCloseIssueAsync(issue.OrderId, issue.OperationId, scenario.Clock.Now, default);
+        await Task.WhenAll(issuance, compensation);
+        var issued = await issuance;
+        var closure = await compensation;
+
+        Assert.That(closure is null, Is.EqualTo(issued));
+        Assert.That(await store.RegisterIssueRequestAsync(issue, default),
+            Is.EqualTo(issued ? QuoteIssueStatus.Issued : QuoteIssueStatus.Closed));
+        var stored = await store.FindAsync(issue.OrderId, issue.QuoteVersion, default);
+        var issueEvent = await GetEventAsync(issue, "issued");
+        var compensationEvent = (await Client.GetItemAsync(EventsTable,
+            IntegrationEventDocument.Key($"outbox#quote-issue#{issue.OrderId:D}#{issue.OperationId:D}#closed"), true)).Item;
+        Assert.Multiple(() =>
+        {
+            Assert.That(stored is not null, Is.EqualTo(issued));
+            Assert.That(issueEvent is { Count: > 0 }, Is.EqualTo(issued));
+            Assert.That(compensationEvent is { Count: > 0 }, Is.EqualTo(!issued));
+        });
+        TestContext.Out.WriteLine($"OS {issue.OrderId:D}, tentativa {issue.OperationId:D}, vencedor: {(issued ? "emissão" : "compensação")}.");
+    }
+
+    [Test]
+    public async Task AnIssuedVersionAlsoPreventsClosingAnotherAttemptForThatVersion()
+    {
+        var scenario = new Scenario(store);
+        var issue = scenario.Issue(1);
+        var competing = issue with { OperationId = Guid.NewGuid() };
+        Assert.That(await store.RegisterIssueRequestAsync(competing, default), Is.EqualTo(QuoteIssueStatus.Pending));
+        await scenario.Service.IssueAsync(issue);
+
+        Assert.That(await store.TryCloseIssueAsync(issue.OrderId, issue.OperationId, scenario.Clock.Now, default), Is.Null);
+        Assert.That(await store.TryCloseIssueAsync(competing.OrderId, competing.OperationId, scenario.Clock.Now, default), Is.Null);
+        Assert.That((await store.FindAsync(issue.OrderId, issue.QuoteVersion, default))?.LockOperationId,
+            Is.EqualTo(issue.OperationId));
+    }
+
     private async Task<Dictionary<string, AttributeValue>> GetEventAsync(IssueQuoteRequest issue, string action) =>
         (await Client.GetItemAsync(EventsTable, EventKey(issue, action), true)).Item;
 

@@ -6,7 +6,7 @@ using static GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb.DynamoDbAttr
 
 namespace GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb;
 
-internal sealed class DynamoDbQuoteStore(IAmazonDynamoDB client, string quotesTable, string eventsTable) : IQuoteStore
+internal sealed partial class DynamoDbQuoteStore(IAmazonDynamoDB client, string quotesTable, string eventsTable) : IQuoteStore
 {
     // Version zero is reserved for the conditional write guard, never returned as a quote.
     private const int HeadVersion = 0;
@@ -88,6 +88,7 @@ internal sealed class DynamoDbQuoteStore(IAmazonDynamoDB client, string quotesTa
                 ConditionExpression = "attribute_not_exists(order_id)"
             }
         });
+        writes.Add(MarkIssueIssued(quote));
         if (messageId is Guid incoming)
             writes.Add(DynamoDbInbox.PutReceipt(eventsTable, incoming, quote.OrderId));
         writes.Add(QuoteOutbox.Pending(eventsTable, quote));

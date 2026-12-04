@@ -14,11 +14,10 @@ internal sealed class PaymentInboxHandler(DynamoDbInbox inbox, IQuoteStore quote
         if (await inbox.ContainsAsync(envelope.MessageId, cancellationToken))
             return true;
 
-        var latest = await quotes.FindLatestAsync(envelope.OrderId, cancellationToken);
         var completed = message switch
         {
-            PaymentSqsMessage.GenerateQuote generate => await IssueAsync(generate, latest, cancellationToken),
-            PaymentSqsMessage.ReservationCompleted reservation => await StartChargeAsync(reservation, latest, cancellationToken),
+            PaymentSqsMessage.GenerateQuote generate => await IssueAsync(generate, cancellationToken),
+            PaymentSqsMessage.ReservationCompleted reservation => await StartChargeAsync(reservation, cancellationToken),
             _ => false
         };
         if (completed)
@@ -29,9 +28,14 @@ internal sealed class PaymentInboxHandler(DynamoDbInbox inbox, IQuoteStore quote
         return completed;
     }
 
-    private async Task<bool> IssueAsync(PaymentSqsMessage.GenerateQuote message, Quote? latest, CancellationToken cancellationToken)
+    private async Task<bool> IssueAsync(PaymentSqsMessage.GenerateQuote message, CancellationToken cancellationToken)
     {
         var request = message.Request;
+        var issue = await quotes.RegisterIssueRequestAsync(request, cancellationToken);
+        if (issue != QuoteIssueStatus.Pending)
+            return issue is QuoteIssueStatus.Issued or QuoteIssueStatus.Closed;
+
+        var latest = await quotes.FindLatestAsync(request.OrderId, cancellationToken);
         if (latest is not null)
         {
             if (latest.Version >= request.QuoteVersion ||
@@ -56,15 +60,15 @@ internal sealed class PaymentInboxHandler(DynamoDbInbox inbox, IQuoteStore quote
         }
         catch (QuoteFailure failure) when (failure.Kind is QuoteFailureKind.Conflict or QuoteFailureKind.InvalidReservation)
         {
-            // The reservation lock or the previous decision may still be in flight.
-            return false;
+            return await quotes.RegisterIssueRequestAsync(request, cancellationToken)
+                is QuoteIssueStatus.Issued or QuoteIssueStatus.Closed;
         }
     }
 
-    private async Task<bool> StartChargeAsync(PaymentSqsMessage.ReservationCompleted message, Quote? latest,
-        CancellationToken cancellationToken)
+    private async Task<bool> StartChargeAsync(PaymentSqsMessage.ReservationCompleted message, CancellationToken cancellationToken)
     {
         var request = message.Request;
+        var latest = await quotes.FindLatestAsync(request.OrderId, cancellationToken);
         if (latest is null || latest.Version < request.QuoteVersion)
             return false;
         if (latest.Version > request.QuoteVersion || latest.LockOperationId != request.LockOperationId ||

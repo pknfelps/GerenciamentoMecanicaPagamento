@@ -3,6 +3,10 @@ using GerenciamentoMecanicaPagamento.Domain;
 namespace GerenciamentoMecanicaPagamento.Application;
 
 public sealed record IssueQuoteRequest(Guid OrderId, int QuoteVersion, Guid OperationId);
+public enum QuoteIssueStatus { Pending, Issued, Closed }
+
+public sealed record QuoteIssueClosure(IssueQuoteRequest Request, Guid MessageId);
+
 public sealed record DecideQuoteRequest(Guid OrderId, int QuoteVersion, Guid CustomerId, QuoteDecisionType Type, string? Comment = null);
 
 public enum ReservationStatus { Editable, Locked, Completed, Released }
@@ -31,6 +35,11 @@ public interface IQuoteStore
     Task<Quote?> FindAsync(Guid orderId, int version, CancellationToken cancellationToken);
 
     Task<Quote?> FindLatestAsync(Guid orderId, CancellationToken cancellationToken);
+
+    Task<QuoteIssueStatus?> RegisterIssueRequestAsync(IssueQuoteRequest request, CancellationToken cancellationToken);
+
+    Task<QuoteIssueClosure?> TryCloseIssueAsync(Guid orderId, Guid operationId, DateTimeOffset closedAt,
+        CancellationToken cancellationToken);
 
     // Conditionally insert the version and its QuoteIssued outbox entry in one transaction.
     // The latest issued version must still match the expected value and have status ChangesRequested, if it exists.
