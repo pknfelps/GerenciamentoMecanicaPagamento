@@ -74,12 +74,18 @@ internal static class PaymentDetailsEndpoints
         var quote = snapshot.Quote is { } q ? new QuoteResponse(q.Version, Status(q.Status), q.IssuedAt, q.Currency,
             q.Items.Select(item => new QuoteItemResponse(Status(item.Type), item.Description, item.Quantity, item.UnitPrice,
                 item.Subtotal)).ToArray(), q.Total, q.Decision is { } decision ? new(decision.RecordedAt, decision.Comment) : null) : null;
-        var charge = snapshot.Charge is { } c ? new ChargeResponse(c.ChargeId, c.QuoteVersion, Status(c.Status),
-            c.Amount, c.Currency, c.ExpiresAt) : null;
+        var current = snapshot.Charge;
+        var displayStatus = current is { Status: ChargeStatus.Pending, ExpiresAt: DateTimeOffset expiresAt } && expiresAt <= now
+            ? ChargeStatus.Expired
+            : current?.Status;
+        var charge = current is not null && displayStatus is ChargeStatus status
+            ? new ChargeResponse(current.ChargeId, current.QuoteVersion, Status(status),
+                current.Amount, current.Currency, current.ExpiresAt)
+            : null;
         var payment = snapshot.Payment is { } p ? new PaymentResponse(Status(p.Status), p.ApprovedAt!.Value, p.Method) : null;
-        var instructions = isCustomer && snapshot.Charge is { Status: ChargeStatus.Pending } payable &&
-            (payable.ExpiresAt is null || payable.ExpiresAt > now) && !string.IsNullOrWhiteSpace(payable.QrData)
-            ? new PaymentInstructions(payable.QrData)
+        var instructions = isCustomer && displayStatus == ChargeStatus.Pending &&
+            current?.QrData is { } qrData && !string.IsNullOrWhiteSpace(qrData)
+            ? new PaymentInstructions(qrData)
             : null;
         return new(orderId, quote, charge, payment, instructions);
     }

@@ -68,12 +68,14 @@ components:
           $ref: '#/components/schemas/Payment'
         payment_instructions:
           type: object
-          description: Presente apenas para o cliente titular enquanto a cobrança estiver pagável.
+          description: Presente apenas para o titular ativo quando há QR confirmado e a cobrança vigente está pagável.
           required: [qr_data]
           properties:
             qr_data:
               type: string
-              description: Conteúdo do QR dinâmico da cobrança vigente.
+              description: >
+                Conteúdo do QR dinâmico da cobrança vigente. Use o valor completo para exibir
+                o QR que o cliente escaneia com o aplicativo do Mercado Pago.
     Quote:
       type: object
       nullable: true
@@ -136,6 +138,10 @@ components:
         status:
           type: string
           enum: [CREATING, CREATION_FAILED, PENDING, PAID, EXPIRED, CANCELLED, REFUNDED]
+          description: >
+            CREATION_FAILED corresponde à mensagem “Cobrança indisponível no momento”.
+            A consulta exibe EXPIRED para uma cobrança pendente a partir de expires_at,
+            inclusive enquanto aguarda a atualização do estado pelo provedor.
         amount:
           type: number
         currency:

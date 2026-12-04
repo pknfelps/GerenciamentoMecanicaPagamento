@@ -55,6 +55,11 @@ public sealed class PaymentDetailsEndpointTests : DynamoDbLocalTests
     public async Task CustomerSeesNullableBlocksOnlyForAnAuthorizedOrder(string scenario, HttpStatusCode expected)
     {
         var order = Guid.NewGuid();
+        if (scenario is not ("active" or "missing-order"))
+        {
+            var charge = await StartChargeAsync(order);
+            await MakePayableAsync(charge, "restricted-resource", "restricted-qr", clock.GetUtcNow().AddMinutes(15));
+        }
         await using var app = await StartAsync(order, scenario);
         using var client = app.GetTestClient();
         if (scenario != "anonymous")
@@ -64,7 +69,10 @@ public sealed class PaymentDetailsEndpointTests : DynamoDbLocalTests
 
         Assert.That(response.StatusCode, Is.EqualTo(expected));
         if (expected != HttpStatusCode.OK)
+        {
+            Assert.That(await response.Content.ReadAsStringAsync(), Does.Not.Contain("restricted-qr"));
             return;
+        }
 
         Assert.That(response.Headers.CacheControl?.NoStore, Is.True);
         var data = await response.Content.ReadFromJsonAsync<JsonElement>();
@@ -127,8 +135,12 @@ public sealed class PaymentDetailsEndpointTests : DynamoDbLocalTests
         var now = clock.GetUtcNow();
         await MakePayableAsync(initial, "old-resource", "old-qr", now);
         var overdue = await client.GetFromJsonAsync<JsonElement>(PathFor(order));
-        Assert.That(overdue.GetProperty("charge").GetProperty("status").GetString(), Is.EqualTo("PENDING"));
+        Assert.That(overdue.GetProperty("charge").GetProperty("status").GetString(), Is.EqualTo("EXPIRED"));
+        Assert.That(overdue.GetProperty("charge").GetProperty("expires_at").GetDateTimeOffset(), Is.EqualTo(now));
         Assert.That(overdue.TryGetProperty("payment_instructions", out _), Is.False);
+        var internalOverdue = await compositor.GetFromJsonAsync<JsonElement>(PathFor(order));
+        Assert.That(internalOverdue.GetProperty("charge").GetProperty("status").GetString(), Is.EqualTo("EXPIRED"));
+        Assert.That((await ledger.FindChargeAsync(initial.ChargeId))?.Status, Is.EqualTo(ChargeStatus.Pending));
 
         Assert.That((await ledger.RecordChargeOutcomeAsync(initial.ChargeId, new(ChargeStatus.Expired, "old-resource")))!.Status,
             Is.EqualTo(ChargeStatus.Expired));
@@ -161,6 +173,77 @@ public sealed class PaymentDetailsEndpointTests : DynamoDbLocalTests
         Assert.That(paid.GetProperty("payment").GetProperty("confirmed_at").GetDateTimeOffset(), Is.EqualTo(now));
         Assert.That(paid.GetProperty("payment").GetProperty("method").GetString(), Is.EqualTo("pix"));
         Assert.That(paid.TryGetProperty("payment_instructions", out _), Is.False);
+    }
+
+    [Test]
+    public async Task CustomerReceivesTheQrConfirmedByTheOrdersApiOnTheCurrentCharge()
+    {
+        var order = Guid.NewGuid();
+        var charge = await StartChargeAsync(order);
+        var now = clock.GetUtcNow();
+        using var provider = new MercadoPagoOrdersClientTests.Fixture((request, _) =>
+        {
+            Assert.That(request.Method, Is.EqualTo(HttpMethod.Post));
+            Assert.That(request.RequestUri!.AbsolutePath, Is.EqualTo("/v1/orders"));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created)
+            {
+                Content = JsonContent.Create(new
+                {
+                    id = "ORD-CONFIRMED", type = "qr", external_reference = charge.ChargeId.ToString("D"),
+                    status = "created", total_amount = charge.Amount, currency = "BRL",
+                    created_date = now, expiration_time = "PT15M",
+                    type_response = new { qr_data = "qr-confirmed-by-provider" }
+                })
+            });
+        });
+        Assert.That(await ChargeCreation.TryCompleteAsync(charge, provider.Provider, ledger, clock, default), Is.True);
+
+        await using var app = await StartAsync(order);
+        using var client = app.GetTestClient();
+        AuthenticateCustomer(client, Customer);
+        using var response = await client.GetAsync(PathFor(order));
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(response.Headers.CacheControl?.NoStore, Is.True);
+        var data = await response.Content.ReadFromJsonAsync<JsonElement>();
+        var payable = data.GetProperty("charge");
+        Assert.That(payable.GetProperty("charge_id").GetGuid(), Is.EqualTo(charge.ChargeId));
+        Assert.That(payable.GetProperty("status").GetString(), Is.EqualTo("PENDING"));
+        Assert.That(payable.GetProperty("expires_at").GetDateTimeOffset(), Is.EqualTo(now.AddMinutes(15)));
+        Assert.That(data.GetProperty("payment_instructions").GetProperty("qr_data").GetString(),
+            Is.EqualTo("qr-confirmed-by-provider"));
+    }
+
+    [TestCase(ChargeStatus.CreationFailed, "CREATION_FAILED")]
+    [TestCase(ChargeStatus.Expired, "EXPIRED")]
+    [TestCase(ChargeStatus.Cancelled, "CANCELLED")]
+    public async Task NonpayableChargesKeepTheirStatusWithoutPaymentInstructions(ChargeStatus status, string expected)
+    {
+        var order = Guid.NewGuid();
+        var charge = await StartChargeAsync(order);
+        var outcome = new ChargeProviderOutcome(status, FailureCode: "provider_http_400");
+        if (status != ChargeStatus.CreationFailed)
+        {
+            await MakePayableAsync(charge, "old-resource", "old-qr", clock.GetUtcNow().AddMinutes(15));
+            outcome = new(status, "old-resource");
+        }
+        Assert.That(await ledger.RecordChargeOutcomeAsync(charge.ChargeId, outcome), Is.Not.Null);
+
+        var token = WorkloadAuthorizationTests.CreateToken("compositor");
+        await using var app = await StartAsync(order, serviceToken: token);
+        using var customer = app.GetTestClient();
+        using var compositor = app.GetTestClient();
+        AuthenticateCustomer(customer, Customer);
+        compositor.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        foreach (var client in new[] { customer, compositor })
+        {
+            var data = await client.GetFromJsonAsync<JsonElement>(PathFor(order));
+            Assert.That(data.GetProperty("quote").GetProperty("status").GetString(), Is.EqualTo("APPROVED"));
+            Assert.That(data.GetProperty("charge").GetProperty("status").GetString(), Is.EqualTo(expected));
+            Assert.That(data.GetProperty("payment").ValueKind, Is.EqualTo(JsonValueKind.Null));
+            Assert.That(data.TryGetProperty("payment_instructions", out _), Is.False);
+            Assert.That(data.GetRawText(), Does.Not.Contain("provider_http_400").And.Not.Contain("old-qr"));
+        }
     }
 
     [TestCase("compositor", "valid", false, HttpStatusCode.NotFound)]
