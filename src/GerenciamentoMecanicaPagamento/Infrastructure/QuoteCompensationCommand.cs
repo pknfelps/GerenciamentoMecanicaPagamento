@@ -27,6 +27,9 @@ internal static class QuoteCompensationCommand
                 return 1;
             }
 
+            services.GetService<ILoggerFactory>()?.CreateLogger(nameof(QuoteCompensationCommand)).LogInformation(
+                "Emissão encerrada. OS {order_id}, operação {operation_id}, versão {quote_version}, mensagem {message_id}, resultado {outcome}.",
+                orderId, operationId, result.Request.QuoteVersion, result.MessageId, "compensation_recorded");
             Console.WriteLine($"Emissão da OS {orderId:D}, versão {result.Request.QuoteVersion}, operação {operationId:D} encerrada. Mensagem {result.MessageId:D} registrada na outbox.");
             return 0;
         }

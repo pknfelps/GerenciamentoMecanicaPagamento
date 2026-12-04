@@ -19,11 +19,12 @@ internal sealed class OutboxPublisher(DynamoDbOutboxStore store, IAmazonSQS sqs,
             return false;
 
         var error = await SendAsync(lease, cancellationToken);
-        if (!await store.FinishAsync(lease, error, cancellationToken))
-            logger.LogWarning("Prazo expirado antes de registrar o resultado da publicação {MessageId}.", lease.MessageId);
-        else if (error is not null)
-            logger.LogWarning("Publicação SQS falhou para {MessageId} na tentativa {Attempt}. Motivo {Reason}.",
-                lease.MessageId, lease.Attempt, error);
+        var saved = await store.FinishAsync(lease, error, cancellationToken);
+        var outcome = !saved ? "lease_expired" : error is null ? "PUBLISHED"
+            : lease.Attempt >= DynamoDbOutboxStore.MaxAttempts ? "FAILED" : "PENDING";
+        logger.Log(error is null && saved ? LogLevel.Information : LogLevel.Warning,
+            "Publicação SQS {outcome}. OS {order_id}, evento {message_type}, mensagem {message_id}, tentativa {attempt}, código {error_code}.",
+            outcome, lease.OrderId, lease.MessageType, lease.MessageId, lease.Attempt, error);
         return true;
     }
 

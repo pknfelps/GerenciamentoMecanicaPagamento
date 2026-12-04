@@ -15,6 +15,7 @@ var refundCharge = args is ["--refund-charge", ..];
 var compensateQuote = args is ["--compensate-quote", ..];
 var commandOnly = resumeOutbox || resumeNotification || replaceCharge || cancelCharge || refundCharge || compensateQuote;
 var builder = WebApplication.CreateBuilder(commandOnly ? [] : args);
+builder.Logging.AddJsonConsole(options => options.IncludeScopes = true);
 builder.Services.AddWorkloadAuthorization();
 builder.Services.AddHealthChecks();
 builder.Services.AddSingleton<IAmazonDynamoDB>(_ =>

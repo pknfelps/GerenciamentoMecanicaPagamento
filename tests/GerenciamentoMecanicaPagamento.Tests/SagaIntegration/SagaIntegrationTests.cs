@@ -1,8 +1,10 @@
 using Amazon.SQS.Model;
+using Dapper;
 using GerenciamentoMecanicaPagamento.Application;
 using GerenciamentoMecanicaPagamento.Domain;
 using GerenciamentoMecanicaPagamento.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Catalog = GerenciamentoMecanicaCatalogoEstoque.Application.Reservations;
 using OrdersModel = GerenciamentoMecanicaOS.Domain;
 
@@ -103,7 +105,16 @@ public sealed partial class SagaIntegrationTests
         Assert.That(catalog.Reads, Is.EqualTo(reads));
         Assert.That(await quotes.FindLatestAsync(order, default), Is.Null);
         Assert.That(await PublishPaymentAsync(), Is.False);
-        Assert.That(await HistoryAsync(order, "ReservationCompensated"), Is.EqualTo(1));
+        await using var history = await ordersDb.OpenConnectionAsync();
+        var references = await history.QueryAsync<(string Reason, int Version, Guid OperationId, Guid MessageId)>("""
+            SELECT reason, quote_version, operation_id, message_id FROM order_status_history
+            WHERE order_id = @Order AND reason IN ('DiagnosisCompleted', 'ReservationCompensated') ORDER BY sequence
+            """, new { Order = order });
+        Assert.That(references, Is.EqualTo(new[]
+        {
+            ("DiagnosisCompleted", 1, operation, request.Id),
+            ("ReservationCompensated", 1, operation, confirmed.Id)
+        }));
         Assert.That(await BalanceAsync(material), Is.EqualTo((3, 2)));
         Assert.That((await StateAsync(order)).Status, Is.EqualTo(OrdersModel.OrderStatus.InDiagnosis));
         TestContext.Out.WriteLine($"Compensação: ordem={order:D} operação={operation:D} GenerateQuote={request.Id:D} CompensateQuote={compensate.Id:D} ReservationCompensated={confirmed.Id:D} estado=InDiagnosis saldo=3/2");
@@ -203,9 +214,13 @@ public sealed partial class SagaIntegrationTests
         await orders.CompleteDiagnosisAsync(order, default);
         await PublishOrdersAsync("GenerateQuote", paymentQueue);
         await ReceivePaymentAsync(order, "GenerateQuote");
+        var issued = (await quotes.FindLatestAsync(order, default))!;
+        Assert.That(issued.Status, Is.EqualTo(QuoteStatus.AwaitingDecision));
+        Assert.That((await StateAsync(order)).Status, Is.EqualTo(OrdersModel.OrderStatus.WaitingForQuote));
+        Assert.That(await HistoryAsync(order, "QuoteIssued"), Is.Zero);
         Assert.That(await PublishPaymentAsync(), Is.True);
         await ReceiveOrdersAsync(order, "QuoteIssued");
-        return (await quotes.FindLatestAsync(order, default))!;
+        return issued;
     }
 
     private async Task ObserveProviderAsync(Charge charge)
@@ -213,7 +228,8 @@ public sealed partial class SagaIntegrationTests
         var notice = await notices.RegisterAsync(new($"mercado-pago:event:{Guid.NewGuid():N}", "mercado-pago", null,
             "order", charge.Provider.ResourceId!, "order.updated"));
         var state = paymentServices.GetRequiredService<IOrderPaymentState>();
-        await new NotificationProcessor(notices, provider, ledger, ledger, state, clock).ProcessAsync(notice.EventKey, default);
+        await new NotificationProcessor(notices, provider, ledger, ledger, state, clock, logs.CreateLogger<NotificationProcessor>())
+            .ProcessAsync(notice.EventKey, default);
         Assert.That((await notices.FindAsync(notice.EventKey))?.Status, Is.EqualTo(IntegrationEventStatus.Processed));
     }
 }

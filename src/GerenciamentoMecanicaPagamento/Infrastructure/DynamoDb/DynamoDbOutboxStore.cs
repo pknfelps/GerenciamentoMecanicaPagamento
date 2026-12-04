@@ -6,11 +6,12 @@ using Item = System.Collections.Generic.Dictionary<string, Amazon.DynamoDBv2.Mod
 
 namespace GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb;
 
-internal sealed record OutboxLease(string EventKey, Guid MessageId, Guid Token, string Destination, string Body, int Attempt);
+internal sealed record OutboxLease(string EventKey, Guid MessageId, Guid Token, string Destination, string Body, int Attempt,
+    Guid? OrderId, string? MessageType);
 
 internal sealed class DynamoDbOutboxStore(IAmazonDynamoDB client, string table, TimeProvider clock)
 {
-    private const int MaxAttempts = 5;
+    internal const int MaxAttempts = 5;
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromSeconds(30);
 
     public async Task<OutboxLease?> TryAcquireNextAsync(CancellationToken cancellationToken)
@@ -38,8 +39,13 @@ internal sealed class DynamoDbOutboxStore(IAmazonDynamoDB client, string table, 
                         [":until"] = Timestamp(now + LeaseDuration), [":one"] = Number(1)
                     }, cancellationToken);
                 if (claimed is not null)
+                {
+                    var message = claimed["message"].M;
                     return new(eventKey, ReadId(claimed["message_id"]), token, claimed["destination"].S,
-                        Document.FromAttributeMap(claimed["message"].M).ToJson(), ReadInteger(claimed["attempt_count"]));
+                        Document.FromAttributeMap(message).ToJson(), ReadInteger(claimed["attempt_count"]),
+                        Guid.TryParse(message.GetValueOrDefault("order_id")?.S, out var orderId) ? orderId : null,
+                        message.GetValueOrDefault("message_type")?.S);
+                }
 
                 await FailExpiredLastAttemptAsync(eventKey, due, cancellationToken);
             }

@@ -8,7 +8,7 @@ using GerenciamentoMecanicaPagamento.Infrastructure.Messaging;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Testcontainers.PostgreSql;
 using Catalog = GerenciamentoMecanicaCatalogoEstoque.Application.Reservations;
@@ -34,6 +34,7 @@ public sealed partial class SagaIntegrationTests : DynamoDbLocalTests
     private SagaInboxTransport catalogQueue = null!;
     private SagaInboxTransport paymentQueue = null!;
     private SagaClock clock = null!;
+    private readonly ILoggerFactory logs = LoggerFactory.Create(builder => builder.AddProvider(new SagaLogProvider()));
     private OrdersData.PostgreSqlOrderStore orderStore = null!;
     private Orders.OrdersService orders = null!;
     private CatalogBridge catalog = null!;
@@ -61,12 +62,14 @@ public sealed partial class SagaIntegrationTests : DynamoDbLocalTests
                 .UseSetting("ConnectionStrings:DefaultConnection", settings.ConnectionString)
                 .UseSetting("Jwt:Key", "local-saga-catalog-only-key-at-least-32-characters")
                 .UseSetting("Jwt:Issuer", "saga-test").UseSetting("Jwt:Audience", "saga-test")
-                .UseSetting("Inbox:Enabled", "false").UseSetting("Outbox:Enabled", "false"));
+                .UseSetting("Inbox:Enabled", "false").UseSetting("Outbox:Enabled", "false")
+                .ConfigureLogging(logging => logging.ClearProviders().AddProvider(new SagaLogProvider())));
     }
 
     [OneTimeTearDown]
     public async Task DisposeRelationalDatabases()
     {
+        logs.Dispose();
         if (catalogHost is not null)
             await catalogHost.DisposeAsync();
         if (catalogDb is not null)
@@ -86,9 +89,9 @@ public sealed partial class SagaIntegrationTests : DynamoDbLocalTests
         catalogScope = catalogHost.Services.CreateScope();
         catalog = new(catalogScope.ServiceProvider.GetRequiredService<Catalog.IReservations>());
         clock = new();
-        orderStore = new(ordersDb, clock);
+        orderStore = new(ordersDb, clock, logs.CreateLogger<OrdersData.PostgreSqlOrderStore>());
         var references = new OrderReferences(orderStore);
-        orders = new(orderStore, references, catalog);
+        orders = new(orderStore, references, catalog, logs.CreateLogger<Orders.OrdersService>());
         quotes = new(Client, QuotesTable, EventsTable);
         paymentInbox = new(Client, EventsTable);
         ledger = new(Client, quotes, clock, new(ChargesTable, OrderChargeStateTable, PaymentsTable, EventsTable, ChargesByOrder));
@@ -96,6 +99,7 @@ public sealed partial class SagaIntegrationTests : DynamoDbLocalTests
         pricing = new(quotes, catalog, references, clock);
         provider = new(clock);
         paymentServices = new ServiceCollection()
+            .AddSingleton(logs)
             .AddSingleton<IQuoteStore>(quotes)
             .AddSingleton<IPaymentLedger>(ledger)
             .AddSingleton<IReservationReader>(catalog)
@@ -148,14 +152,14 @@ public sealed partial class SagaIntegrationTests : DynamoDbLocalTests
     private async Task PublishOrdersAsync(string type, SagaInboxTransport to)
     {
         var publisher = new OrdersMessages.OutboxPublisher(ordersDb, to.Client,
-            new(new Dictionary<string, string> { [type] = QueueName(to) }), clock, NullLogger<OrdersMessages.OutboxPublisher>.Instance);
+            new(new Dictionary<string, string> { [type] = QueueName(to) }), clock, logs.CreateLogger<OrdersMessages.OutboxPublisher>());
         Assert.That(await publisher.PublishNextAsync(default), Is.True, type);
     }
 
     private async Task PublishCatalogAsync(string type, SagaInboxTransport to)
     {
         var publisher = new CatalogMessages.OutboxPublisher(catalogDb, to.Client,
-            new(new Dictionary<string, string> { [type] = QueueName(to) }), clock, NullLogger<CatalogMessages.OutboxPublisher>.Instance);
+            new(new Dictionary<string, string> { [type] = QueueName(to) }), clock, logs.CreateLogger<CatalogMessages.OutboxPublisher>());
         Assert.That(await publisher.PublishNextAsync(default), Is.True, type);
     }
 
@@ -167,12 +171,12 @@ public sealed partial class SagaIntegrationTests : DynamoDbLocalTests
             ["CATALOG_STOCK"] = QueueName(catalogQueue)
         };
         return new OutboxPublisher(new(Client, EventsTable, clock), paymentQueue.Client, new(destinations),
-            NullLogger<OutboxPublisher>.Instance).PublishNextAsync(default);
+            logs.CreateLogger<OutboxPublisher>()).PublishNextAsync(default);
     }
 
     private Task<Delivery> ReceivePaymentAsync(Guid order, string type, bool applied = true) =>
         DeliverAsync(paymentQueue, order, type, body => new PaymentInboxHandler(paymentInbox, quotes, ledger,
-            paymentServices, clock, NullLogger<PaymentInboxHandler>.Instance).HandleAsync(body, default), applied);
+            paymentServices, clock, logs.CreateLogger<PaymentInboxHandler>()).HandleAsync(body, default), applied);
 
     private Task<Delivery> ReceiveCatalogAsync(Guid order, string type) => DeliverAsync(catalogQueue, order, type,
         async body => (await catalog.Reservations.ApplySignalAsync(CatalogMessages.ReservationSqsMessage.Read(body).ToSignal())).Error is null);
@@ -184,12 +188,13 @@ public sealed partial class SagaIntegrationTests : DynamoDbLocalTests
             != OrdersModel.SignalResult.AwaitingPrerequisite;
     });
 
-    private static async Task<Delivery> DeliverAsync(SagaInboxTransport queue, Guid order, string type,
+    private async Task<Delivery> DeliverAsync(SagaInboxTransport queue, Guid order, string type,
         Func<string, Task<bool>> consume, bool applied = true)
     {
         var message = (await queue.Client.ReceiveMessageAsync(new ReceiveMessageRequest
         {
-            QueueUrl = queue.QueueUrl, MaxNumberOfMessages = 1, WaitTimeSeconds = 2
+            QueueUrl = queue.QueueUrl, MaxNumberOfMessages = 1, WaitTimeSeconds = 2,
+            MessageSystemAttributeNames = ["ApproximateReceiveCount"]
         })).Messages?.SingleOrDefault();
         Assert.That(message, Is.Not.Null, type);
         using var body = JsonDocument.Parse(message!.Body);
@@ -197,6 +202,12 @@ public sealed partial class SagaIntegrationTests : DynamoDbLocalTests
         var messageId = payload.GetProperty("message_id").GetGuid();
         Assert.That(payload.GetProperty("order_id").GetGuid(), Is.EqualTo(order));
         Assert.That(payload.GetProperty("message_type").GetString(), Is.EqualTo(type));
+        using var delivery = logs.CreateLogger<SagaIntegrationTests>().BeginScope(new Dictionary<string, object?>
+        {
+            ["sqs_message_id"] = message.MessageId,
+            ["receive_count"] = int.TryParse(message.Attributes?.GetValueOrDefault("ApproximateReceiveCount"), out var count)
+                ? count : null
+        });
         var handled = await consume(message.Body);
         Assert.That(handled, Is.EqualTo(applied), type);
         if (handled)
@@ -211,6 +222,42 @@ public sealed partial class SagaIntegrationTests : DynamoDbLocalTests
     {
         await using var connection = await database.OpenConnectionAsync();
         await connection.ExecuteAsync(sql, parameters);
+    }
+
+    // Write only the structured Saga entries to the current NUnit result, including their delivery scope.
+    private sealed class SagaLogProvider : ILoggerProvider, ISupportExternalScope
+    {
+        private IExternalScopeProvider scopes = new LoggerExternalScopeProvider();
+
+        public ILogger CreateLogger(string categoryName) => new SagaLogger(categoryName, scopes);
+        public void SetScopeProvider(IExternalScopeProvider scopeProvider) => scopes = scopeProvider;
+        public void Dispose() { }
+
+        private sealed class SagaLogger(string category, IExternalScopeProvider scopes) : ILogger
+        {
+            public bool IsEnabled(LogLevel logLevel) => true;
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => scopes.Push(state);
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+                Func<TState, Exception?, string> formatter)
+            {
+                if (state is not IEnumerable<KeyValuePair<string, object?>> entries)
+                    return;
+
+                var fields = entries.Where(entry => entry.Key != "{OriginalFormat}").ToDictionary(
+                    entry => entry.Key, entry => entry.Value is Enum value ? value.ToString() : entry.Value);
+                if (!fields.ContainsKey("order_id"))
+                    return;
+
+                List<IReadOnlyDictionary<string, object?>> context = [];
+                scopes.ForEachScope((scope, list) =>
+                {
+                    if (scope is IReadOnlyDictionary<string, object?> attributes)
+                        list.Add(attributes);
+                }, context);
+                TestContext.Out.WriteLine(JsonSerializer.Serialize(new { Category = category, State = fields, Scopes = context }));
+            }
+        }
     }
 
     private sealed record Delivery(Guid Id, string Body, JsonElement Payload);
