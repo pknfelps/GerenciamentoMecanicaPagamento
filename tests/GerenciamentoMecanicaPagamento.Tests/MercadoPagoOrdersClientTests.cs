@@ -126,6 +126,27 @@ public sealed class MercadoPagoOrdersClientTests
     }
 
     [Test]
+    public async Task CancelUsesTheOrderIdAndItsOwnIdempotencyKey()
+    {
+        var expectedKey = $"cancel-{ChargeId:D}";
+        var response = OrderJson().Replace("\"created\"", "\"canceled\"");
+        using var fixture = new Fixture((request, _) =>
+        {
+            Assert.That(request.Method, Is.EqualTo(HttpMethod.Post));
+            Assert.That(request.RequestUri!.AbsolutePath, Is.EqualTo($"/v1/orders/{OrderId}/cancel"));
+            Assert.That(request.Headers.Authorization?.Parameter, Is.EqualTo(FakeToken));
+            Assert.That(request.Headers.GetValues("X-Idempotency-Key").Single(), Is.EqualTo(expectedKey));
+            Assert.That(request.Content, Is.Null);
+            return Task.FromResult(Response(HttpStatusCode.OK, response));
+        });
+
+        var result = await fixture.Provider.CancelAsync(OrderId, expectedKey, default);
+        Assert.That(result.ResourceId, Is.EqualTo(OrderId));
+        Assert.That(result.Status, Is.EqualTo("canceled"));
+        Assert.That(result.Transactions.Single().Status, Is.EqualTo("canceled"));
+    }
+
+    [Test]
     public async Task GetReturnsQrDataWhenTheOrderIsStillPayable()
     {
         using var fixture = new Fixture((_, _) => Task.FromResult(Response(HttpStatusCode.OK, OrderJson())));

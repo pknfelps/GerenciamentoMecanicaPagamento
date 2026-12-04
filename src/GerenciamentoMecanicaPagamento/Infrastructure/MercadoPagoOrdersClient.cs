@@ -91,6 +91,21 @@ internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsMan
         return order;
     }
 
+    public async Task<ProviderOrder> CancelAsync(string resourceId, string idempotencyKey, CancellationToken cancellationToken)
+    {
+        if (!IsOrderId(resourceId) || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new PaymentProviderException(PaymentProviderFailureKind.Rejected,
+                "O cancelamento exige um ID de order e uma chave de idempotência.");
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{OrdersPath}/{resourceId}/cancel");
+        request.Headers.Add("X-Idempotency-Key", idempotencyKey);
+        var order = await SendAsync(request, cancellationToken);
+        if (order.ResourceId != resourceId)
+            throw new PaymentProviderException(PaymentProviderFailureKind.ResourceMismatch,
+                "O Mercado Pago retornou uma order com ID diferente do solicitado.");
+        return order;
+    }
+
     private async Task<ProviderOrder> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var token = await ReadAccessTokenAsync(cancellationToken);
@@ -159,7 +174,11 @@ internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsMan
             paidAmount = single.PaidAmount;
         // Conflicting reports cannot attest to the paid total; keep the credit available for review.
         if (order.PaidAmount is decimal reported && order.TotalPaidAmount is decimal total && reported != total)
+        {
+            if (order.Status != "processed")
+                throw new JsonException();
             paidAmount = null;
+        }
 
         DateTimeOffset? expiresAt = order.CreatedDate is DateTimeOffset created && order.ExpirationTime is { Length: > 0 } duration
             ? created.Add(XmlConvert.ToTimeSpan(duration))
@@ -183,7 +202,7 @@ internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsMan
 
     private static PaymentProviderException Unavailable(HttpMethod method, HttpStatusCode? status = null) =>
         method == HttpMethod.Post
-            ? new(PaymentProviderFailureKind.Uncertain, "O resultado da criação no Mercado Pago é incerto.", status)
+            ? new(PaymentProviderFailureKind.Uncertain, "O resultado da operação no Mercado Pago é incerto.", status)
             : new(PaymentProviderFailureKind.Temporary, "Não foi possível consultar a order no Mercado Pago.", status);
 
     private sealed record OrderResponse(string Id, string ExternalReference, string Status,

@@ -600,6 +600,9 @@ public sealed class DynamoDbIntegrationEventStoreTests : DynamoDbLocalTests
         public Task<ProviderOrder> CreateAsync(ProviderChargeRequest request, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
+        public Task<ProviderOrder> CancelAsync(string resourceId, string idempotencyKey, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task<ProviderOrder> GetAsync(string resourceId, CancellationToken cancellationToken)
         {
             Calls++;

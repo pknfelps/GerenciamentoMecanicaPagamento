@@ -176,12 +176,18 @@ internal sealed partial class DynamoDbPaymentLedger(IAmazonDynamoDB client, IQuo
             if (stored is not { } charge || !CanApply(charge.Value, outcome))
                 return null;
 
+            if (outcome.RequireCurrentCharge &&
+                (await LoadStateAsync(charge.Value.OrderId, cancellationToken))?.CurrentChargeId != chargeId)
+                return null;
+
             var update = ApplyChargeOutcome(charge.Value, outcome);
             var unchanged = ReferenceEquals(update, charge.Value);
             var writes = new List<TransactWriteItem>
             {
                 unchanged ? CheckCharge(charge) : PutCharge(update, charge.Revision)
             };
+            if (outcome.RequireCurrentCharge)
+                writes.Add(CheckCurrent(charge.Value.OrderId, chargeId));
             if (outcome.PaymentAttempt is { } payment)
                 await AddAttemptWriteAsync(writes, update, payment, cancellationToken);
 

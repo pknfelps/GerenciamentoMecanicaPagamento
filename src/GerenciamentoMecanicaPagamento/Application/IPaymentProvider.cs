@@ -7,6 +7,7 @@ public interface IPaymentProvider
     string? ExternalPosId => null;
     Task<ProviderOrder> CreateAsync(ProviderChargeRequest request, CancellationToken cancellationToken);
     Task<ProviderOrder> GetAsync(string resourceId, CancellationToken cancellationToken);
+    Task<ProviderOrder> CancelAsync(string resourceId, string idempotencyKey, CancellationToken cancellationToken);
 }
 
 public sealed record ProviderChargeRequest(Guid ChargeId, decimal Amount, string Currency, string? ExternalPosId = null)

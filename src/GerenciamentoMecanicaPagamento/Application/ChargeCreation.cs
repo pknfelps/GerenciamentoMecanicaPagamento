@@ -57,7 +57,7 @@ internal static class ChargeCreation
             "canceled" => ChargeStatus.Cancelled,
             _ => ChargeStatus.Creating
         };
-        var attempt = ReadAttempt(order, charge, outcome);
+        var attempt = OperationalCharge.ReadAttempt(order, charge, outcome);
         if (outcome == ChargeStatus.Pending && order.Transactions.Count != 0 && attempt is null)
             outcome = ChargeStatus.Creating;
 
@@ -65,21 +65,5 @@ internal static class ChargeCreation
             QrData: outcome == ChargeStatus.Pending ? order.QrData : null, ExpiresAt: order.ExpiresAt, PaymentAttempt: attempt),
             cancellationToken);
         return recorded is not null && recorded.Status != ChargeStatus.Creating;
-    }
-
-    private static ObservedPaymentAttempt? ReadAttempt(ProviderOrder order, Charge charge, ChargeStatus status)
-    {
-        if (order.Transactions is not [var payment] || string.IsNullOrWhiteSpace(payment.PaymentId) ||
-            payment.Amount != charge.Amount || payment.Currency != charge.Currency)
-            return null;
-
-        PaymentStatus? state = (status, payment.Status) switch
-        {
-            (ChargeStatus.Pending, "created") => PaymentStatus.Pending,
-            (ChargeStatus.Expired, "expired") => PaymentStatus.Expired,
-            (ChargeStatus.Cancelled, "canceled") => PaymentStatus.Cancelled,
-            _ => null
-        };
-        return state is { } known ? new(payment, known) : null;
     }
 }

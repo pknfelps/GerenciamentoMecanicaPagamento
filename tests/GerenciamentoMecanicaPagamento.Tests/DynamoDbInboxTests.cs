@@ -475,6 +475,9 @@ public sealed class DynamoDbInboxTests : DynamoDbLocalTests
             return create(request, cancellationToken);
         }
 
+        public Task<ProviderOrder> CancelAsync(string resourceId, string idempotencyKey, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task<ProviderOrder> GetAsync(string resourceId, CancellationToken cancellationToken)
         {
             Lookups.Enqueue(resourceId);

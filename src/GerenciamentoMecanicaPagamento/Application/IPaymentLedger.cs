@@ -6,7 +6,8 @@ public sealed record StartChargeRequest(Guid OrderId, int QuoteVersion, Guid Loc
 public sealed record ReplaceChargeRequest(Guid OrderId, Guid PreviousChargeId, Guid NewChargeId, bool OrderAwaitingPayment);
 public sealed record PreparedChargeCreation(Charge Charge, bool IsFirstRequest);
 public sealed record ChargeProviderOutcome(ChargeStatus Status, string? ResourceId = null, string? QrData = null,
-    DateTimeOffset? ExpiresAt = null, string? FailureCode = null, ObservedPaymentAttempt? PaymentAttempt = null);
+    DateTimeOffset? ExpiresAt = null, string? FailureCode = null, ObservedPaymentAttempt? PaymentAttempt = null,
+    bool RequireCurrentCharge = false);
 
 public interface IPaymentLedger
 {

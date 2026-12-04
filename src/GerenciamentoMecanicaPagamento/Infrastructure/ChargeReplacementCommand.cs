@@ -24,7 +24,7 @@ internal static class ChargeReplacementCommand
                 return 1;
             }
 
-            var replacement = await ReplaceFailedAsync(chargeId, services.GetRequiredService<IPaymentLedger>(),
+            var replacement = await ReplaceAsync(chargeId, services.GetRequiredService<IPaymentLedger>(),
                 services.GetRequiredService<IOrderPaymentState>(), provider, services.GetRequiredService<TimeProvider>(), budget.Token);
             if (replacement is null)
             {
@@ -43,26 +43,40 @@ internal static class ChargeReplacementCommand
         }
     }
 
-    internal static async Task<Charge?> ReplaceFailedAsync(Guid chargeId, IPaymentLedger ledger, IOrderPaymentState orders,
+    internal static async Task<Charge?> ReplaceAsync(Guid chargeId, IPaymentLedger ledger, IOrderPaymentState orders,
         IPaymentProvider provider, TimeProvider clock, CancellationToken cancellationToken)
     {
         var previous = await ledger.FindChargeAsync(chargeId, cancellationToken);
-        if (previous is not { Status: ChargeStatus.CreationFailed } ||
-            previous.Provider.ResourceId is not null || previous.ConfirmedPaymentId is not null)
+        var failedWithoutResource = previous is { Status: ChargeStatus.CreationFailed, Provider.ResourceId: null, ConfirmedPaymentId: null };
+        if (previous is null || !failedWithoutResource && !OperationalCharge.CanCheckUnavailable(previous))
             return null;
 
         var current = await ledger.FindCurrentChargeAsync(previous.OrderId, cancellationToken);
-        if (current is null || (current.ChargeId != chargeId && current.ReplacesChargeId != chargeId))
-            return null;
-
-        var state = await orders.ReadPaymentStateAsync(previous.OrderId, cancellationToken);
-        if (state is not { Status: "WaitingForPayment" } || state.ApprovedQuoteVersion != previous.QuoteVersion)
+        if (current is null || (current.ChargeId != chargeId && current.ReplacesChargeId != chargeId) ||
+            !await OperationalCharge.AwaitsPaymentAsync(previous, orders, cancellationToken))
             return null;
 
         if (current.ChargeId == chargeId)
         {
-            current = await ledger.ReplaceChargeAsync(new(previous.OrderId, chargeId, Guid.NewGuid(), true), cancellationToken)
-                ?? await ledger.FindCurrentChargeAsync(previous.OrderId, cancellationToken);
+            if (!failedWithoutResource)
+            {
+                var observed = await provider.GetAsync(previous.Provider.ResourceId!, cancellationToken);
+                var outcome = OperationalCharge.ReadUnavailable(previous, observed);
+                if (outcome is null)
+                    return null;
+
+                if (await ledger.RecordChargeOutcomeAsync(chargeId, outcome, cancellationToken) is null)
+                {
+                    // The other caller may already have advanced the current charge after the same verification.
+                    current = await ledger.FindCurrentChargeAsync(previous.OrderId, cancellationToken);
+                    if (current?.ReplacesChargeId != chargeId)
+                        return null;
+                }
+            }
+
+            if (current.ChargeId == chargeId)
+                current = await ledger.ReplaceChargeAsync(new(previous.OrderId, chargeId, Guid.NewGuid(), true), cancellationToken)
+                    ?? await ledger.FindCurrentChargeAsync(previous.OrderId, cancellationToken);
         }
 
         if (current?.ReplacesChargeId != chargeId)
