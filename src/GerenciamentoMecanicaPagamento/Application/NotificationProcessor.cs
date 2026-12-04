@@ -4,7 +4,7 @@ using System.Net;
 namespace GerenciamentoMecanicaPagamento.Application;
 
 internal sealed class NotificationProcessor(IIntegrationEventStore events, IPaymentProvider provider, IPaymentLedger ledger,
-    IPaymentNotificationLedger notifications, IOrderPaymentState orders, TimeProvider clock)
+    IPaymentNotificationLedger notifications, IOrderPaymentState orders, TimeProvider clock, ILogger<NotificationProcessor>? logger = null)
 {
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromSeconds(45);
 
@@ -139,6 +139,8 @@ internal sealed class NotificationProcessor(IIntegrationEventStore events, IPaym
         var observation = attempt is not null && attemptStatus is PaymentStatus status ? new ObservedPaymentAttempt(attempt, status) : null;
         if (!await notifications.ApplyOutcomeAsync(lease, new(chargeId, verified.ResourceId, outcome, observation), cancellationToken))
             await FailAsync(item, lease, "observation_not_applied", true, chargeId, cancellationToken);
+        else
+            LogObservation(charge, outcome?.Status.ToString() ?? "observed");
     }
 
     private async Task ConfirmCreditAsync(IntegrationEvent item, NotificationLease lease, Charge charge, ProviderOrder verified,
@@ -155,9 +157,17 @@ internal sealed class NotificationProcessor(IIntegrationEventStore events, IPaym
             awaiting = state is { Status: "WaitingForPayment" } && state.ApprovedQuoteVersion == charge.QuoteVersion;
         }
 
-        if (await notifications.RecordCreditAsync(lease, charge.ChargeId, verified, credit.PaymentId, awaiting, cancellationToken) is null)
+        var payment = await notifications.RecordCreditAsync(lease, charge.ChargeId, verified, credit.PaymentId, awaiting, cancellationToken);
+        if (payment is null)
             await FailAsync(item, lease, "credit_not_applied", true, charge.ChargeId, cancellationToken);
+        else
+            LogObservation(charge, payment.Status.ToString());
     }
+
+    private void LogObservation(Charge charge, string outcome) =>
+        logger?.LogInformation(
+            "Resultado financeiro {outcome}. OS {order_id}, versão {quote_version}, cobrança {charge_id}.",
+            outcome, charge.OrderId, charge.QuoteVersion, charge.ChargeId);
 
     private Task<bool> FailAsync(IntegrationEvent item, NotificationLease lease, string reason, bool recoverable, Guid? chargeId,
         CancellationToken cancellationToken)

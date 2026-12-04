@@ -12,8 +12,10 @@ var resumeNotification = args is ["--resume-notification", ..];
 var replaceCharge = args is ["--replace-charge", ..];
 var cancelCharge = args is ["--cancel-charge", ..];
 var refundCharge = args is ["--refund-charge", ..];
-var commandOnly = resumeOutbox || resumeNotification || replaceCharge || cancelCharge || refundCharge;
+var compensateQuote = args is ["--compensate-quote", ..];
+var commandOnly = resumeOutbox || resumeNotification || replaceCharge || cancelCharge || refundCharge || compensateQuote;
 var builder = WebApplication.CreateBuilder(commandOnly ? [] : args);
+builder.Logging.AddJsonConsole(options => options.IncludeScopes = true);
 builder.Services.AddWorkloadAuthorization();
 builder.Services.AddHealthChecks();
 builder.Services.AddSingleton<IAmazonDynamoDB>(_ =>
@@ -67,6 +69,7 @@ if (commandOnly)
         "--resume-notification" => await NotificationRegistration.ResumeAsync(args, app.Services),
         "--cancel-charge" => await ChargeCancellationCommand.RunAsync(args, app.Services),
         "--refund-charge" => await ChargeRefundCommand.RunAsync(args, app.Services),
+        "--compensate-quote" => await QuoteCompensationCommand.RunAsync(args, app.Services),
         _ => await ChargeReplacementCommand.RunAsync(args, app.Services)
     };
     return;

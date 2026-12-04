@@ -8,6 +8,7 @@
 | `QuoteApproved` | OS | [Esquema v1](v1/QuoteApproved.schema.json) | [JSON](v1/QuoteApproved.example.json) |
 | `QuoteRejected` | Catálogo e Estoque | [Esquema v1](v1/QuoteRejected.schema.json) | [JSON](v1/QuoteRejected.example.json) |
 | `QuoteChangesRequested` | Catálogo e Estoque | [Esquema v1](v1/QuoteChangesRequested.schema.json) | [JSON](v1/QuoteChangesRequested.example.json) |
+| `CompensateQuote` | Catálogo e Estoque | [Esquema v1](v1/CompensateQuote.schema.json) | [JSON](v1/CompensateQuote.example.json) |
 | `PaymentConfirmed` | OS | [Esquema v1](v1/PaymentConfirmed.schema.json) | [JSON](v1/PaymentConfirmed.example.json) |
 
 ## Mensagens recebidas

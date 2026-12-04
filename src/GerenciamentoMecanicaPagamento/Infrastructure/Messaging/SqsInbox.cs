@@ -78,12 +78,19 @@ internal sealed class SqsInbox(IAmazonSQS sqs, InboxQueue queue, IServiceScopeFa
         polling.CancelAfter(TimeSpan.FromSeconds(waitSeconds + 5));
         var response = await sqs.ReceiveMessageAsync(new ReceiveMessageRequest
         {
-            QueueUrl = url, MaxNumberOfMessages = 1, WaitTimeSeconds = waitSeconds
+            QueueUrl = url, MaxNumberOfMessages = 1, WaitTimeSeconds = waitSeconds,
+            MessageSystemAttributeNames = ["ApproximateReceiveCount"]
         }, polling.Token);
         if (response.Messages is not { Count: > 0 })
             return false;
 
         var message = response.Messages[0];
+        using var delivery = logger.BeginScope(new Dictionary<string, object?>
+        {
+            ["sqs_message_id"] = message.MessageId,
+            ["receive_count"] = int.TryParse(message.Attributes?.GetValueOrDefault("ApproximateReceiveCount"), out var count)
+                ? count : null
+        });
         using var processing = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         processing.CancelAfter(TimeSpan.FromSeconds(45));
         try

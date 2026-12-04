@@ -121,7 +121,7 @@ public sealed class GenerateQuoteFlowTests : DynamoDbLocalTests
             Assert.That(replayed.Items, Is.EqualTo(quote.Items));
             Assert.That((await quotes.FindLatestAsync(orderId, default))?.Version, Is.EqualTo(requestedVersion));
 
-            var confirmation = await PublishQuoteAsync(ordersQueue, clock);
+            var confirmation = await PublishAsync(ordersQueue, "OS", clock);
             AssertConfirmation(confirmation, eventId, orderId, requestedVersion, lockId, quote.IssuedAt);
             Assert.That((await Client.GetItemAsync(EventsTable, issuedKey, true)).Item["status"].S, Is.EqualTo("PUBLISHED"));
         }
@@ -207,9 +207,72 @@ public sealed class GenerateQuoteFlowTests : DynamoDbLocalTests
             Assert.That(await inbox.PollOnceAsync(paymentQueue.QueueUrl, 1, default), Is.False);
             Assert.That(reservationHttp.Tokens, Has.Count.EqualTo(6));
 
-            var confirmation = await PublishQuoteAsync(ordersQueue, clock);
+            var confirmation = await PublishAsync(ordersQueue, "OS", clock);
             AssertConfirmation(confirmation, eventId, orderId, version, lockId, quote.IssuedAt);
             Assert.That((await Client.GetItemAsync(EventsTable, issuedKey, true)).Item["status"].S, Is.EqualTo("PUBLISHED"));
+        }
+        finally
+        {
+            File.Delete(tokenFile);
+        }
+    }
+
+    [Test, Category("AwsEmulator")]
+    public async Task ClosingAnInfeasibleIssuancePublishesOneCompensationAndAcknowledgesRedeliveries()
+    {
+        await using var paymentQueue = await SagaInboxTransport.OpenAsync("pagamento");
+        await using var catalogQueue = await SagaInboxTransport.OpenAsync("catalogo-estoque");
+        var orderId = Guid.NewGuid();
+        var lockId = Guid.NewGuid();
+        var messageId = Guid.NewGuid();
+        const int version = 1;
+        using var reservationHttp = new ReservationEndpoint(orderId, () => new HttpResponseMessage(HttpStatusCode.NotFound));
+        var tokenFile = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(tokenFile, "payment-catalog-stock-token");
+            var quotes = new DynamoDbQuoteStore(Client, QuotesTable, EventsTable);
+            var receipts = new DynamoDbInbox(Client, EventsTable);
+            var clock = TimeProvider.System;
+            await using var services = CreateConsumerServices(quotes, receipts, clock, tokenFile, reservationHttp);
+            using var inbox = new SqsInbox(paymentQueue.Client, new("local-payment"),
+                services.GetRequiredService<IServiceScopeFactory>(), NullLogger<SqsInbox>.Instance);
+
+            Task<bool> Poll() => inbox.PollOnceAsync(paymentQueue.QueueUrl, 1, default);
+            var original = GenerateQuote(messageId, orderId, version, lockId);
+            await paymentQueue.SendAsync(original);
+            Assert.That(await Poll(), Is.True);
+            Assert.That(await receipts.ContainsAsync(messageId, default), Is.False);
+            Assert.That(reservationHttp.Tokens, Has.Count.EqualTo(1));
+
+            string[] command = ["--compensate-quote", orderId.ToString("D"), lockId.ToString("D")];
+            var recovery = await Task.WhenAll(QuoteCompensationCommand.RunAsync(command, services),
+                QuoteCompensationCommand.RunAsync(command, services));
+            Assert.That(recovery, Is.EqualTo(new[] { 0, 0 }));
+            var closed = (await quotes.TryCloseIssueAsync(orderId, lockId, clock.GetUtcNow(), default))!;
+            Assert.That(closed.Request, Is.EqualTo(new IssueQuoteRequest(orderId, version, lockId)));
+
+            Assert.That(await Poll(), Is.True);
+            Assert.That(await Poll(), Is.False);
+            Assert.That(await receipts.ContainsAsync(messageId, default), Is.True);
+            var replayId = Guid.NewGuid();
+            await paymentQueue.SendAsync(GenerateQuote(replayId, orderId, version, lockId));
+            Assert.That(await Poll(), Is.True);
+            Assert.That(await receipts.ContainsAsync(replayId, default), Is.True);
+            Assert.That(reservationHttp.Tokens, Has.Count.EqualTo(1));
+            Assert.That(await quotes.FindLatestAsync(orderId, default), Is.Null);
+
+            var delivered = await PublishAsync(catalogQueue, "CATALOG_STOCK", clock);
+            Assert.Multiple(() =>
+            {
+                Assert.That(delivered.GetProperty("message_type").GetString(), Is.EqualTo("CompensateQuote"));
+                Assert.That(delivered.GetProperty("schema_version").GetInt32(), Is.EqualTo(1));
+                Assert.That(delivered.GetProperty("message_id").GetGuid(), Is.EqualTo(closed.MessageId));
+                Assert.That(delivered.GetProperty("order_id").GetGuid(), Is.EqualTo(orderId));
+                Assert.That(delivered.GetProperty("quote_version").GetInt32(), Is.EqualTo(version));
+                Assert.That(delivered.GetProperty("lock_operation_id").GetGuid(), Is.EqualTo(lockId));
+                Assert.That(delivered.GetProperty("closed_at").GetDateTimeOffset(), Is.LessThanOrEqualTo(clock.GetUtcNow()));
+            });
         }
         finally
         {
@@ -240,20 +303,20 @@ public sealed class GenerateQuoteFlowTests : DynamoDbLocalTests
         return registrations.BuildServiceProvider();
     }
 
-    private async Task<JsonElement> PublishQuoteAsync(SagaInboxTransport ordersQueue, TimeProvider clock)
+    private async Task<JsonElement> PublishAsync(SagaInboxTransport queue, string target, TimeProvider clock)
     {
-        var destination = new Uri(ordersQueue.QueueUrl).Segments[^1];
-        var publisher = new OutboxPublisher(new DynamoDbOutboxStore(Client, EventsTable, clock), ordersQueue.Client,
-            new(new Dictionary<string, string> { ["OS"] = destination }), NullLogger<OutboxPublisher>.Instance);
+        var destination = new Uri(queue.QueueUrl).Segments[^1];
+        var publisher = new OutboxPublisher(new DynamoDbOutboxStore(Client, EventsTable, clock), queue.Client,
+            new(new Dictionary<string, string> { [target] = destination }), NullLogger<OutboxPublisher>.Instance);
         Assert.That(await publisher.PublishNextAsync(default), Is.True);
         Assert.That(await publisher.PublishNextAsync(default), Is.False);
-        var deliveries = await ordersQueue.Client.ReceiveMessageAsync(new ReceiveMessageRequest
+        var deliveries = await queue.Client.ReceiveMessageAsync(new ReceiveMessageRequest
         {
-            QueueUrl = ordersQueue.QueueUrl, WaitTimeSeconds = 2, MaxNumberOfMessages = 1
+            QueueUrl = queue.QueueUrl, WaitTimeSeconds = 2, MaxNumberOfMessages = 1
         });
         var published = deliveries.Messages.Single();
         using var body = JsonDocument.Parse(published.Body);
-        await ordersQueue.Client.DeleteMessageAsync(ordersQueue.QueueUrl, published.ReceiptHandle);
+        await queue.Client.DeleteMessageAsync(queue.QueueUrl, published.ReceiptHandle);
         return body.RootElement.Clone();
     }
 

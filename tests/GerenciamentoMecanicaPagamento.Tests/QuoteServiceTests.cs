@@ -232,6 +232,12 @@ public sealed class QuoteServiceTests
 
     private sealed class TestQuoteStore : IQuoteStore
     {
+        public Task<QuoteIssueStatus?> RegisterIssueRequestAsync(IssueQuoteRequest request, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<QuoteIssueClosure?> TryCloseIssueAsync(Guid orderId, Guid operationId, DateTimeOffset closedAt,
+            CancellationToken cancellationToken) => throw new NotSupportedException();
+
         private readonly Lock mutex = new();
         private readonly Dictionary<(Guid, int), Quote> quotes = [];
         internal int IssuanceCount { get; private set; }
