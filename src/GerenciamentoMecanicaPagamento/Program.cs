@@ -48,6 +48,7 @@ if (!commandOnly)
 {
     builder.Services.AddCustomerAuthorization(builder.Configuration);
     CatalogStockHttpReader.Register(builder.Services, builder.Configuration);
+    MercadoPagoWebhookSecret.Register(builder.Services, builder.Configuration);
     builder.Services.AddScoped<PaymentDetailsReader>();
     builder.Services.AddOutbox(builder.Configuration);
     builder.Services.AddInbox(builder.Configuration);
@@ -70,6 +71,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.MapQuoteDecisions();
 app.MapPaymentDetails();
+app.MapMercadoPagoWebhook();
 app.MapHealthChecks("/health/live");
 await app.RunAsync();
 

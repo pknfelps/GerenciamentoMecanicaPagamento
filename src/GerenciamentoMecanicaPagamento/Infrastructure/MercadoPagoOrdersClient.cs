@@ -1,9 +1,6 @@
-using Amazon;
 using Amazon.Runtime;
 using Amazon.SecretsManager;
-using Amazon.SecretsManager.Model;
 using GerenciamentoMecanicaPagamento.Application;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
@@ -36,12 +33,7 @@ internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsMan
         if (string.IsNullOrWhiteSpace(tokenSecretId) || string.IsNullOrWhiteSpace(posId))
             throw new InvalidOperationException("Configure MercadoPago:AccessTokenSecretId e MercadoPago:ExternalPosId.");
 
-        var region = configuration["DynamoDb:Region"];
-        if (string.IsNullOrWhiteSpace(region))
-            throw new InvalidOperationException("Configure DynamoDb:Region para localizar o segredo do Mercado Pago.");
-
-        services.TryAddSingleton<IAmazonSecretsManager>(_ =>
-            new AmazonSecretsManagerClient(RegionEndpoint.GetBySystemName(region)));
+        MercadoPagoSecretStore.Register(services, configuration);
         services.AddHttpClient(ClientName, client =>
         {
             client.BaseAddress = new Uri("https://api.mercadopago.com/");
@@ -126,13 +118,10 @@ internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsMan
 
     private async Task<string> ReadAccessTokenAsync(CancellationToken cancellationToken)
     {
-        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        budget.CancelAfter(TimeSpan.FromSeconds(5));
         string? token;
         try
         {
-            var secret = await secrets.GetSecretValueAsync(new GetSecretValueRequest { SecretId = secretId }, budget.Token);
-            token = secret.SecretString?.Trim();
+            token = await MercadoPagoSecretStore.ReadAsync(secrets, secretId, cancellationToken);
         }
         catch (Exception error) when (error is AmazonServiceException or AmazonClientException or HttpRequestException ||
             error is OperationCanceledException && !cancellationToken.IsCancellationRequested)

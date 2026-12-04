@@ -1,0 +1,67 @@
+openapi: 3.0.3
+info:
+  title: Webhook do Mercado Pago
+  version: 1.0.0
+paths:
+  /webhooks/mercado-pago:
+    post:
+      operationId: receiveMercadoPagoWebhook
+      security: []
+      parameters:
+        - name: x-signature
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: x-request-id
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: data.id
+          in: query
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, action, data]
+              properties:
+                type:
+                  type: string
+                  enum: [order]
+                action:
+                  type: string
+                id:
+                  oneOf:
+                    - type: string
+                    - type: integer
+                data:
+                  type: object
+                  required: [id]
+                  properties:
+                    id:
+                      type: string
+                    version:
+                      oneOf:
+                        - type: string
+                        - type: integer
+      responses:
+        '200':
+          description: Notificação registrada ou reenvio reconhecido.
+        '400':
+          description: Corpo inválido ou referência divergente da URL assinada.
+        '401':
+          description: Assinatura ausente ou inválida.
+        '409':
+          description: Identificador associado a uma notificação diferente.
+        '413':
+          description: Corpo acima do tamanho aceito.
+        '415':
+          description: Tipo de conteúdo incompatível.
+        '503':
+          description: Chave de assinatura ou armazenamento indisponível.
