@@ -57,7 +57,7 @@ internal sealed class SagaInboxTransport(SagaInboxTransport.SqsClient sqs, X509C
 
     public Task SendAsync(string body) => sqs.SendMessageAsync(queueUrl, body);
 
-    public async Task VerifyRedriveAsync(string body, Guid businessId, Func<Task<bool>> poll)
+    public async Task VerifyRedriveAsync(string body, Func<Task<bool>> poll)
     {
         sqs.FailDelete = true;
         try
@@ -72,10 +72,15 @@ internal sealed class SagaInboxTransport(SagaInboxTransport.SqsClient sqs, X509C
             sqs.FailDelete = false;
         }
 
+        await RedriveAsync(body);
+        Assert.That(await poll(), Is.True);
+        Assert.That(await poll(), Is.False);
+    }
+
+    public async Task RedriveAsync(string originalBody)
+    {
         var dead = await ReceiveAsync(dlqUrl);
-        Assert.That(dead, Is.Not.Null);
-        using (var payload = JsonDocument.Parse(dead!.Body))
-            Assert.That(payload.RootElement.GetProperty("message_id").GetGuid(), Is.EqualTo(businessId));
+        Assert.That(dead?.Body, Is.EqualTo(originalBody), "A DLQ deve conter a mensagem original.");
 
         await sqs.StartMessageMoveTaskAsync(new StartMessageMoveTaskRequest
         {
@@ -84,11 +89,8 @@ internal sealed class SagaInboxTransport(SagaInboxTransport.SqsClient sqs, X509C
         Message? redriven = null;
         for (var attempt = 0; attempt < 10 && redriven is null; attempt++)
             redriven = await ReceiveAsync(queueUrl);
-        Assert.That(redriven, Is.Not.Null);
-        using (var payload = JsonDocument.Parse(redriven!.Body))
-            Assert.That(payload.RootElement.GetProperty("message_id").GetGuid(), Is.EqualTo(businessId));
-        Assert.That(await poll(), Is.True);
-        Assert.That(await poll(), Is.False);
+
+        Assert.That(redriven?.Body, Is.EqualTo(originalBody), "A fila de origem deve receber a mensagem original.");
         Assert.That(await ReceiveAsync(dlqUrl), Is.Null);
     }
 

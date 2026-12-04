@@ -21,9 +21,15 @@ internal sealed class NotificationProcessor(IIntegrationEventStore events, IPaym
         {
             await VerifyAsync(item, lease, budget.Token);
         }
+        catch (PaymentProviderException error) when (error.Kind == PaymentProviderFailureKind.ResourceMismatch)
+        {
+            await FailAsync(item, lease, "provider_order_mismatch", false, item.ChargeId, cancellationToken);
+        }
         catch (HttpRequestException error)
         {
-            var retryable = error.StatusCode is null or HttpStatusCode.NotFound or HttpStatusCode.RequestTimeout
+            var retryable = error is PaymentProviderException failure
+                ? failure.Kind != PaymentProviderFailureKind.Rejected
+                : error.StatusCode is null or HttpStatusCode.NotFound or HttpStatusCode.RequestTimeout
                 or HttpStatusCode.TooManyRequests || (int)error.StatusCode.Value >= 500;
             await FailAsync(item, lease, retryable ? "verification_unavailable" : "verification_rejected", retryable,
                 item.ChargeId, cancellationToken);
@@ -67,13 +73,29 @@ internal sealed class NotificationProcessor(IIntegrationEventStore events, IPaym
             return;
         }
 
+        if (verified.Status == "refunded")
+        {
+            if (charge.Refund is not { } request || RefundVerification.ReadConfirmed(charge, request, verified) is not { } refund)
+                await FailAsync(item, lease, "refund_verification_required", charge.Refund is not null, chargeId, cancellationToken);
+            else if (await notifications.ConfirmRefundAsync(lease, chargeId, request.OperationId, verified.ResourceId,
+                refund.RefundId, refund.Amount, cancellationToken) is null)
+                await FailAsync(item, lease, "refund_not_applied", true, chargeId, cancellationToken);
+            return;
+        }
+
         if (verified.Status == "processed")
         {
-            var credits = verified.Transactions.Where(transaction =>
-                transaction is { Status: "processed", StatusDetail: "accredited" }).Take(2).ToArray();
-            if (credits.Length > 1 || credits is [var invalid] && string.IsNullOrWhiteSpace(invalid.PaymentId))
+            var credits = verified.ReadAccreditedCredits();
+            if (credits is null || credits.Length > ProviderOrder.MaxReviewCredits)
             {
-                await FailAsync(item, lease, "ambiguous_provider_credit", false, chargeId, cancellationToken);
+                await FailAsync(item, lease, credits is null ? "ambiguous_provider_credit" : "credit_batch_too_large",
+                    false, chargeId, cancellationToken);
+                return;
+            }
+            if (credits.Length > 1)
+            {
+                if (!await notifications.RecordCreditsForReviewAsync(lease, chargeId, verified, cancellationToken))
+                    await FailAsync(item, lease, "credit_not_applied", true, chargeId, cancellationToken);
                 return;
             }
             if (credits is [var credit])
@@ -83,9 +105,16 @@ internal sealed class NotificationProcessor(IIntegrationEventStore events, IPaym
             }
         }
 
-        if (verified.TotalAmount != charge.Amount || verified.Currency != charge.Currency)
+        if (charge.Currency != "BRL" || verified.TotalAmount != charge.Amount || verified.Currency != charge.Currency ||
+            verified.Transactions.Any(transaction => transaction.Amount != charge.Amount || transaction.Currency != charge.Currency))
         {
             await FailAsync(item, lease, "amount_or_currency_mismatch", false, chargeId, cancellationToken);
+            return;
+        }
+
+        if (verified.Status == "processed")
+        {
+            await FailAsync(item, lease, "credit_not_confirmed", true, chargeId, cancellationToken);
             return;
         }
 
@@ -97,13 +126,8 @@ internal sealed class NotificationProcessor(IIntegrationEventStore events, IPaym
             "canceled" => new ChargeProviderOutcome(ChargeStatus.Cancelled, verified.ResourceId),
             _ => null
         };
-        if (verified.Status == "refunded")
-        {
-            await FailAsync(item, lease, "refund_verification_required", false, chargeId, cancellationToken);
-            return;
-        }
-
-        var attempt = verified.Transactions.FirstOrDefault(transaction => !string.IsNullOrWhiteSpace(transaction.PaymentId));
+        var attempt = verified.Transactions is [var identified] && !string.IsNullOrWhiteSpace(identified.PaymentId)
+            ? identified : null;
         var attemptStatus = attempt?.Status switch
         {
             "created" => PaymentStatus.Pending,
@@ -120,11 +144,12 @@ internal sealed class NotificationProcessor(IIntegrationEventStore events, IPaym
     private async Task ConfirmCreditAsync(IntegrationEvent item, NotificationLease lease, Charge charge, ProviderOrder verified,
         ProviderTransaction credit, CancellationToken cancellationToken)
     {
-        var matches = verified.TotalAmount == charge.Amount && verified.PaidAmount == charge.Amount &&
-            credit.Amount == charge.Amount && verified.Currency == charge.Currency && credit.Currency == charge.Currency;
-        // The ledger records mismatched and additional credits for review without consulting OS.
+        var matches = verified.MatchesAccreditedPayment(credit, charge.Amount, charge.Currency);
         var awaiting = false;
-        if (matches && charge.ConfirmedPaymentId is null)
+        if (matches && charge.ConfirmedPaymentId is null &&
+            (await ledger.FindCurrentChargeAsync(charge.OrderId, cancellationToken)) is { ConfirmedPaymentId: null } current &&
+            current.ChargeId == charge.ChargeId &&
+            (await ledger.FindPaymentAsync(charge.ChargeId, credit.PaymentId, cancellationToken))?.HasRecordedCredit != true)
         {
             var state = await orders.ReadPaymentStateAsync(charge.OrderId, cancellationToken);
             awaiting = state is { Status: "WaitingForPayment" } && state.ApprovedQuoteVersion == charge.QuoteVersion;

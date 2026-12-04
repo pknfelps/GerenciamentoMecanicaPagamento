@@ -24,7 +24,7 @@ internal sealed class PaymentInboxHandler(DynamoDbInbox inbox, IQuoteStore quote
         if (completed)
             await inbox.RecordAsync(envelope.MessageId, envelope.OrderId, cancellationToken);
         else
-            logger.LogInformation("Pagamento aguarda pré-requisito da OS {OrderId} para a mensagem {MessageId}.",
+            logger.LogInformation("Processamento pendente para a OS {OrderId} e a mensagem {MessageId}.",
                 envelope.OrderId, envelope.MessageId);
         return completed;
     }
@@ -73,6 +73,19 @@ internal sealed class PaymentInboxHandler(DynamoDbInbox inbox, IQuoteStore quote
         if (latest.Status != QuoteStatus.Approved)
             return false;
 
-        return await charges.StartChargeAsync(request with { MessageId = message.Envelope.MessageId }, cancellationToken) is not null;
+        var charge = await charges.StartChargeAsync(request, cancellationToken);
+        if (charge is null)
+            return false;
+        if (charge.Status != ChargeStatus.Creating)
+            return true;
+
+        var provider = services.GetService<IPaymentProvider>();
+        if (provider is null)
+        {
+            logger.LogWarning("Provedor de pagamento indisponível para a mensagem {MessageId}.", message.Envelope.MessageId);
+            return false;
+        }
+
+        return await ChargeCreation.TryCompleteAsync(charge, provider, charges, clock, cancellationToken);
     }
 }

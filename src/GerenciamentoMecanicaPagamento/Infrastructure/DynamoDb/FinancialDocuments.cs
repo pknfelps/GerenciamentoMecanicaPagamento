@@ -20,6 +20,8 @@ internal static class FinancialDocuments
     {
         var provider = new DbItem { ["name"] = Text(charge.Provider.Name) };
         Add(provider, "resource_id", charge.Provider.ResourceId);
+        Add(provider, "external_pos_id", charge.Provider.ExternalPosId);
+        Add(provider, "creation_requested_at", charge.Provider.CreationRequestedAt);
         var item = new DbItem
         {
             ["charge_id"] = Id(charge.ChargeId),
@@ -62,7 +64,8 @@ internal static class FinancialDocuments
         var charge = new Charge(ReadId(item["charge_id"]), ReadId(item["order_id"]), ReadInteger(item["quote_version"]),
             ReadNumber(item["amount"]), item["currency"].S, ReadStatus<ChargeStatus>(item["status"]),
             ReadTimestamp(item["created_at"]), ReadTimestamp(item["updated_at"]),
-            new(provider["name"].S, OptionalText(provider, "resource_id")), OptionalTimestamp(item, "expires_at"),
+            new(provider["name"].S, OptionalText(provider, "resource_id"), OptionalText(provider, "external_pos_id"),
+                OptionalTimestamp(provider, "creation_requested_at")), OptionalTimestamp(item, "expires_at"),
             OptionalTimestamp(item, "paid_at"), OptionalText(item, "confirmed_payment_id"),
             item.TryGetValue("replaces_charge_id", out var replaces) ? ReadId(replaces) : null,
             OptionalText(item, "qr_data"), OptionalText(item, "creation_failure_code"),

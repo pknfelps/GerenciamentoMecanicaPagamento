@@ -31,6 +31,17 @@ internal sealed partial class DynamoDbPaymentLedger
         throw ConcurrentChange();
     }
 
+    private async Task AddAttemptWriteAsync(List<TransactWriteItem> writes, Charge charge, ObservedPaymentAttempt attempt,
+        CancellationToken cancellationToken)
+    {
+        var existing = await LoadPaymentAsync(charge.ChargeId, attempt.Transaction.PaymentId, cancellationToken);
+        if (ShouldRecordAttempt(existing?.Value, attempt.Status))
+        {
+            var payment = BuildPayment(charge, attempt.Transaction, attempt.Status, existing?.Value);
+            writes.Add(PutPayment(payment, existing?.Revision));
+        }
+    }
+
     private static bool IsNonCreditAttempt(ProviderTransaction attempt, PaymentStatus status) =>
         !string.IsNullOrWhiteSpace(attempt.PaymentId) &&
         status is (PaymentStatus.Pending or PaymentStatus.Rejected or PaymentStatus.Expired or PaymentStatus.Cancelled);
@@ -65,7 +76,7 @@ internal sealed partial class DynamoDbPaymentLedger
                 return null;
 
             var existing = await LoadPaymentAsync(chargeId, credit.PaymentId, cancellationToken);
-            if (existing?.Value is { Status: PaymentStatus.Approved or PaymentStatus.ReviewRequired or PaymentStatus.Refunded } prior)
+            if (existing?.Value is { HasRecordedCredit: true } prior)
             {
                 if (lease is null)
                     return prior;
@@ -114,13 +125,57 @@ internal sealed partial class DynamoDbPaymentLedger
         throw ConcurrentChange();
     }
 
-    private static string? NotificationError(Charge charge, ProviderOrder order, ProviderTransaction credit, string? reviewReason) =>
-        reviewReason == "amount_or_currency_mismatch" || !MatchesAmountAndCurrency(charge, order, credit)
-            ? "amount_or_currency_mismatch" : null;
+    public async Task<bool> RecordCreditsForReviewAsync(NotificationLease lease, Guid chargeId, ProviderOrder order,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(order.ResourceId) ||
+            !Guid.TryParse(order.ExternalReference, out var reference) || reference != chargeId ||
+            order.Status != "processed" || order.ReadAccreditedCredits() is not { Length: >= 2 and <= ProviderOrder.MaxReviewCredits } credits)
+            return false;
 
-    private static bool MatchesAmountAndCurrency(Charge charge, ProviderOrder order, ProviderTransaction credit) =>
-        charge.Amount == order.TotalAmount && charge.Amount == order.PaidAmount && charge.Amount == credit.Amount &&
-        charge.Currency == order.Currency && charge.Currency == credit.Currency;
+        for (var retry = 0; retry < MaxAttempts; retry++)
+        {
+            var stored = await LoadChargeAsync(chargeId, cancellationToken);
+            if (stored is not { } charge || charge.Value.Provider.ResourceId != order.ResourceId)
+                return false;
+
+            var state = await LoadStateAsync(charge.Value.OrderId, cancellationToken) ??
+                throw new InvalidOperationException("A OS da cobrança não tem um registro de cobrança vigente.");
+            var reason = ReviewReasonAfterSettlementOrReplacement(charge.Value, state.CurrentChargeId);
+            var writes = new List<TransactWriteItem> { CheckCurrent(charge.Value.OrderId, state.CurrentChargeId), CheckCharge(charge) };
+
+            var previous = await Task.WhenAll(credits.Select(credit => LoadPaymentAsync(chargeId, credit.PaymentId, cancellationToken)));
+            for (var index = 0; index < credits.Length; index++)
+            {
+                var existing = previous[index];
+                if (existing?.Value.HasRecordedCredit == true)
+                    continue;
+
+                var payment = BuildPayment(charge.Value, credits[index], PaymentStatus.ReviewRequired, existing?.Value,
+                    reason ?? "ambiguous_provider_credit");
+                writes.Add(PutPayment(payment, existing?.Revision));
+            }
+
+            var validAmounts = order.PaidAmount / credits.Length == charge.Value.Amount &&
+                credits.All(credit => order.MatchesIndividualCredit(credit, charge.Value.Amount, charge.Value.Currency));
+            var error = reason is null ? "ambiguous_provider_credit" : null;
+            if (!validAmounts)
+                error = "amount_or_currency_mismatch";
+            switch (await CommitObservationAsync(writes, lease, charge.Value, cancellationToken, error))
+            {
+                case ObservationWrite.Committed:
+                    return true;
+                case ObservationWrite.LeaseLost:
+                    return false;
+            }
+        }
+
+        throw ConcurrentChange();
+    }
+
+    private static string? NotificationError(Charge charge, ProviderOrder order, ProviderTransaction credit, string? reviewReason) =>
+        reviewReason == "amount_or_currency_mismatch" || !order.MatchesAccreditedPayment(credit, charge.Amount, charge.Currency)
+            ? "amount_or_currency_mismatch" : null;
 
     private Payment BuildPayment(Charge charge, ProviderTransaction attempt, PaymentStatus status, Payment? existing, string? reason = null)
     {
@@ -132,17 +187,18 @@ internal sealed partial class DynamoDbPaymentLedger
 
     private static string? ReviewReason(Charge charge, Guid current, ProviderOrder order, ProviderTransaction credit, bool awaiting)
     {
-        if (charge.ChargeId != current)
-            return "charge_replaced";
-        if (charge.ConfirmedPaymentId is not null)
-            return "additional_credit";
-        if (!MatchesAmountAndCurrency(charge, order, credit))
+        if (ReviewReasonAfterSettlementOrReplacement(charge, current) is { } prior)
+            return prior;
+        if (!order.MatchesAccreditedPayment(credit, charge.Amount, charge.Currency))
             return "amount_or_currency_mismatch";
         if (!awaiting)
             return "order_not_awaiting_payment";
         return charge.Status is ChargeStatus.Creating or ChargeStatus.Pending or ChargeStatus.Expired or ChargeStatus.Cancelled
             ? null : "charge_not_payable";
     }
+
+    private static string? ReviewReasonAfterSettlementOrReplacement(Charge charge, Guid current) =>
+        charge.ChargeId != current ? "charge_replaced" : charge.ConfirmedPaymentId is not null ? "additional_credit" : null;
 
     private TransactWriteItem PaymentConfirmed(Charge paid)
     {
@@ -168,7 +224,7 @@ internal sealed partial class DynamoDbPaymentLedger
         for (var retry = 0; retry < MaxAttempts; retry++)
         {
             var stored = await LoadChargeAsync(chargeId, cancellationToken);
-            if (stored is not { } charge || charge.Value.Provider.ResourceId is null)
+            if (stored is not { } charge || charge.Value.Provider.ResourceId is null || charge.Value.ConfirmedPaymentId is not null)
                 return null;
             if (charge.Value.Refund is { } existing)
                 return existing.ProviderPaymentId == providerPaymentId ? charge.Value : null;
@@ -181,7 +237,8 @@ internal sealed partial class DynamoDbPaymentLedger
 
             var original = await LoadChargeAsync(pointer.CurrentChargeId, cancellationToken);
             if (original is not { } settled || settled.Value is not { Status: ChargeStatus.Paid, ConfirmedPaymentId: not null } ||
-                settled.Value.Provider.ResourceId is null || settled.Value.Provider.ResourceId == charge.Value.Provider.ResourceId)
+                settled.Value.Provider.ResourceId is null || settled.Value.Provider.ResourceId == charge.Value.Provider.ResourceId ||
+                settled.Value.ConfirmedPaymentId == providerPaymentId || settled.Value.QuoteVersion != charge.Value.QuoteVersion)
                 return null;
 
             var now = clock.GetUtcNow();

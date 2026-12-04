@@ -38,14 +38,7 @@ internal sealed partial class DynamoDbPaymentLedger
             };
 
             if (paymentAttempt is { } attempt)
-            {
-                var existing = await LoadPaymentAsync(outcome.ChargeId, attempt.Transaction.PaymentId, cancellationToken);
-                if (ShouldRecordAttempt(existing?.Value, attempt.Status))
-                {
-                    var payment = BuildPayment(update, attempt.Transaction, attempt.Status, existing?.Value);
-                    writes.Add(PutPayment(payment, existing?.Revision));
-                }
-            }
+                await AddAttemptWriteAsync(writes, update, attempt, cancellationToken);
 
             switch (await CommitObservationAsync(writes, lease, update, cancellationToken))
             {
