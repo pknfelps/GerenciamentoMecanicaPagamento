@@ -13,6 +13,17 @@
     <PackageReference Include="NUnit" Version="4.3.2" />
     <PackageReference Include="NUnit3TestAdapter" Version="5.0.0" />
   </ItemGroup>
+  <ItemGroup Condition="'$(SagaIntegration)' == 'true'">
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.8" />
+    <PackageReference Include="Testcontainers.PostgreSql" Version="4.14.0" />
+    <ProjectReference Include="../../../GerenciamentoMecanicaOS/src/GerenciamentoMecanicaOS/GerenciamentoMecanicaOS.csproj" />
+    <ProjectReference Include="../../../GerenciamentoMecanicaCatalogoEstoque/src/GerenciamentoMecanicaCatalogoEstoque/GerenciamentoMecanicaCatalogoEstoque.csproj" />
+    <None Include="../../../GerenciamentoMecanicaOS/sql/Init.sql" Link="SagaOrders.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../../GerenciamentoMecanicaCatalogoEstoque/sql/Init.sql" Link="SagaCatalogStock.sql" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(SagaIntegration)' != 'true'">
+    <Compile Remove="SagaIntegration/**/*.cs" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/GerenciamentoMecanicaPagamento/GerenciamentoMecanicaPagamento.csproj" />
     <Using Include="NUnit.Framework" />

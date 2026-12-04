@@ -58,6 +58,16 @@ dotnet run --project src/GerenciamentoMecanicaPagamento --no-launch-profile -- -
 
 Os testes do publicador usam o DynamoDB Local. Para exercitar também o envio ao SQS, defina `SAGA_SQS_TEST_MANIFEST` com o caminho do `endpoints.json` gerado pelo perfil Docker da Saga em Infraestrutura.
 
+### Verificação integrada da Saga
+
+Com os repositórios de OS, Catálogo e Estoque, Pagamento e Infraestrutura na mesma pasta, inicie o perfil local de SQS em Infraestrutura com `python local/saga/sqs.py up`. Em Pagamento, aponte `SAGA_SQS_TEST_MANIFEST` para o `endpoints.json` desse perfil e execute:
+
+```sh
+dotnet test tests/GerenciamentoMecanicaPagamento.Tests -p:SagaIntegration=true --filter TestCategory=SagaIntegration
+```
+
+A suíte usa PostgreSQL descartável com databases de teste separados e DynamoDB Local. Ela aciona as operações dos serviços, publica pelas outboxes e controla o consumo do SQS por etapa. Atendimento e o provedor financeiro são simulados. Os testes da fronteira HTTP com Catálogo e Estoque são executados nas suítes de cada serviço.
+
 ## Build e execução local
 
 Com o SDK .NET 10, execute na raiz do repositório.
