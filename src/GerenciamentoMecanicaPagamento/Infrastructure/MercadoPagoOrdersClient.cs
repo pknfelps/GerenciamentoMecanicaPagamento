@@ -86,7 +86,8 @@ internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsMan
         using var request = new HttpRequestMessage(HttpMethod.Get, $"{OrdersPath}/{resourceId}");
         var order = await SendAsync(request, cancellationToken);
         if (order.ResourceId != resourceId)
-            throw Unavailable(request.Method);
+            throw new PaymentProviderException(PaymentProviderFailureKind.ResourceMismatch,
+                "O Mercado Pago retornou uma order com ID diferente do solicitado.");
         return order;
     }
 
@@ -150,18 +151,15 @@ internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsMan
                 string.IsNullOrWhiteSpace(payment.Status) || payment.Amount <= 0m)
                 throw new JsonException();
             return new ProviderTransaction(payment.Id, payment.Status, payment.Amount, payment.Currency ?? order.Currency,
-                payment.StatusDetail, payment.PaymentMethod?.Type, payment.DateApproved);
+                payment.StatusDetail, payment.PaymentMethod?.Type, payment.DateApproved, payment.PaidAmount);
         }).ToArray();
 
-        var paidAmount = order.PaidAmount ?? order.TotalPaidAmount;
+        var paidAmount = order.TotalPaidAmount ?? order.PaidAmount;
+        if (paidAmount is null && transactions is [var single])
+            paidAmount = single.PaidAmount;
+        // Conflicting reports cannot attest to the paid total; keep the credit available for review.
         if (order.PaidAmount is decimal reported && order.TotalPaidAmount is decimal total && reported != total)
-            throw new JsonException();
-        if (payments is [var single] && single?.PaidAmount is decimal paid)
-        {
-            if (paidAmount.HasValue && paidAmount.Value != paid)
-                throw new JsonException();
-            paidAmount = paid;
-        }
+            paidAmount = null;
 
         DateTimeOffset? expiresAt = order.CreatedDate is DateTimeOffset created && order.ExpirationTime is { Length: > 0 } duration
             ? created.Add(XmlConvert.ToTimeSpan(duration))

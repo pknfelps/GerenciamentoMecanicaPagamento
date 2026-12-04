@@ -21,6 +21,10 @@ internal sealed class NotificationProcessor(IIntegrationEventStore events, IPaym
         {
             await VerifyAsync(item, lease, budget.Token);
         }
+        catch (PaymentProviderException error) when (error.Kind == PaymentProviderFailureKind.ResourceMismatch)
+        {
+            await FailAsync(item, lease, "provider_order_mismatch", false, item.ChargeId, cancellationToken);
+        }
         catch (HttpRequestException error)
         {
             var retryable = error is PaymentProviderException failure
@@ -73,7 +77,9 @@ internal sealed class NotificationProcessor(IIntegrationEventStore events, IPaym
         {
             var credits = verified.Transactions.Where(transaction =>
                 transaction is { Status: "processed", StatusDetail: "accredited" }).Take(2).ToArray();
-            if (credits.Length > 1 || credits is [var invalid] && string.IsNullOrWhiteSpace(invalid.PaymentId))
+            if (credits.Length > 1 || credits is [var invalid] &&
+                (string.IsNullOrWhiteSpace(invalid.PaymentId) ||
+                 verified.Transactions.Count(transaction => transaction.PaymentId == invalid.PaymentId) != 1))
             {
                 await FailAsync(item, lease, "ambiguous_provider_credit", false, chargeId, cancellationToken);
                 return;
@@ -85,9 +91,16 @@ internal sealed class NotificationProcessor(IIntegrationEventStore events, IPaym
             }
         }
 
-        if (verified.TotalAmount != charge.Amount || verified.Currency != charge.Currency)
+        if (charge.Currency != "BRL" || verified.TotalAmount != charge.Amount || verified.Currency != charge.Currency ||
+            verified.Transactions.Any(transaction => transaction.Amount != charge.Amount || transaction.Currency != charge.Currency))
         {
             await FailAsync(item, lease, "amount_or_currency_mismatch", false, chargeId, cancellationToken);
+            return;
+        }
+
+        if (verified.Status == "processed")
+        {
+            await FailAsync(item, lease, "credit_not_confirmed", true, chargeId, cancellationToken);
             return;
         }
 
@@ -105,7 +118,8 @@ internal sealed class NotificationProcessor(IIntegrationEventStore events, IPaym
             return;
         }
 
-        var attempt = verified.Transactions.FirstOrDefault(transaction => !string.IsNullOrWhiteSpace(transaction.PaymentId));
+        var attempt = verified.Transactions is [var identified] && !string.IsNullOrWhiteSpace(identified.PaymentId)
+            ? identified : null;
         var attemptStatus = attempt?.Status switch
         {
             "created" => PaymentStatus.Pending,
@@ -122,8 +136,7 @@ internal sealed class NotificationProcessor(IIntegrationEventStore events, IPaym
     private async Task ConfirmCreditAsync(IntegrationEvent item, NotificationLease lease, Charge charge, ProviderOrder verified,
         ProviderTransaction credit, CancellationToken cancellationToken)
     {
-        var matches = verified.TotalAmount == charge.Amount && verified.PaidAmount == charge.Amount &&
-            credit.Amount == charge.Amount && verified.Currency == charge.Currency && credit.Currency == charge.Currency;
+        var matches = verified.MatchesAccreditedPayment(credit, charge.Amount, charge.Currency);
         // The ledger records mismatched and additional credits for review without consulting OS.
         var awaiting = false;
         if (matches && charge.ConfirmedPaymentId is null)

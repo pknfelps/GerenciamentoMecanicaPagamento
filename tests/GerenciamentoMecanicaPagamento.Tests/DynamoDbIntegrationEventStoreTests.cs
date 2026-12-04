@@ -5,6 +5,7 @@ using GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb;
 using GerenciamentoMecanicaPagamento.Infrastructure.Messaging;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using System.Net.Http.Json;
 
 namespace GerenciamentoMecanicaPagamento.Tests;
 
@@ -441,6 +442,112 @@ public sealed class DynamoDbIntegrationEventStoreTests : DynamoDbLocalTests
         Assert.That((await ledger.FindPaymentAsync(charge.ChargeId, "payment-1"))?.Status, Is.EqualTo(paymentStatus));
         Assert.That(await ReadEventItemAsync(ConfirmationKey(charge)), Is.Empty);
         Assert.That(provider.LastResourceId, Is.EqualTo(notice.ResourceId));
+    }
+
+    [TestCase("credited", IntegrationEventStatus.Processed, PaymentStatus.Approved, null)]
+    [TestCase("other-provider-order", IntegrationEventStatus.Failed, null, "provider_order_mismatch")]
+    [TestCase("other-external-reference", IntegrationEventStatus.Failed, null, "provider_order_mismatch")]
+    [TestCase("partial-credit", IntegrationEventStatus.Failed, PaymentStatus.ReviewRequired, "amount_or_currency_mismatch")]
+    [TestCase("different-paid-totals", IntegrationEventStatus.Failed, PaymentStatus.ReviewRequired, "amount_or_currency_mismatch")]
+    [TestCase("other-payment-currency", IntegrationEventStatus.Failed, PaymentStatus.ReviewRequired, "amount_or_currency_mismatch")]
+    [TestCase("credit-not-yet-visible", IntegrationEventStatus.Pending, null, "credit_not_confirmed")]
+    public async Task ProcessorVerifiesTheOrdersClientResponseBeforeWritingFinancialEffects(
+        string scenario, IntegrationEventStatus expectedEvent, PaymentStatus? expectedPayment, string? expectedError)
+    {
+        var charge = await CreateChargeAsync();
+        var notice = Notice(charge.Provider.ResourceId!);
+        var payload = new
+        {
+            id = scenario == "other-provider-order" ? "ORD-OTHER" : notice.ResourceId,
+            external_reference = scenario == "other-external-reference" ? "other-reference" : charge.ChargeId.ToString("D"),
+            type = "qr",
+            status = "processed",
+            currency = "BRL",
+            total_amount = "23.50",
+            total_paid_amount = "23.50",
+            paid_amount = scenario == "different-paid-totals" ? "23.49" : null,
+            transactions = new
+            {
+                payments = new[]
+                {
+                    new
+                    {
+                        id = "PAY-123",
+                        status = "processed",
+                        status_detail = scenario == "credit-not-yet-visible" ? "pending" : "accredited",
+                        amount = "23.50",
+                        paid_amount = scenario == "partial-credit" ? "23.49" : "23.50",
+                        currency = scenario == "other-payment-currency" ? "USD" : "BRL"
+                    }
+                }
+            }
+        };
+        var getCalls = 0;
+        using var fixture = new MercadoPagoOrdersClientTests.Fixture((request, _) =>
+        {
+            getCalls++;
+            Assert.That(request.Method, Is.EqualTo(HttpMethod.Get));
+            Assert.That(request.RequestUri!.AbsolutePath, Is.EqualTo($"/v1/orders/{notice.ResourceId}"));
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = JsonContent.Create(payload) });
+        });
+        var order = new OrderStateReader(new("WaitingForPayment", charge.QuoteVersion));
+        var processor = new NotificationProcessor(events, fixture.Provider, ledger, notifications, order, clock);
+        await events.RegisterAsync(notice);
+
+        await processor.ProcessAsync(notice.EventKey, default);
+
+        var stored = (await events.FindAsync(notice.EventKey))!;
+        var payment = await ledger.FindPaymentAsync(charge.ChargeId, "PAY-123");
+        var confirmation = await ReadEventItemAsync(ConfirmationKey(charge));
+        var approved = expectedPayment == PaymentStatus.Approved;
+        Assert.Multiple(() =>
+        {
+            Assert.That(stored.Status, Is.EqualTo(expectedEvent));
+            Assert.That(stored.LastErrorCode, Is.EqualTo(expectedError));
+            Assert.That(stored.CycleAttemptCount, Is.EqualTo(1));
+            Assert.That(payment?.Status, Is.EqualTo(expectedPayment));
+            Assert.That(payment?.ReviewReason,
+                Is.EqualTo(expectedPayment == PaymentStatus.ReviewRequired ? expectedError : null));
+            Assert.That(getCalls, Is.EqualTo(1));
+            Assert.That(order.Calls, Is.EqualTo(approved ? 1 : 0));
+        });
+        Assert.That((await ledger.FindChargeAsync(charge.ChargeId))!.Status,
+            Is.EqualTo(approved ? ChargeStatus.Paid : ChargeStatus.Pending));
+        if (approved)
+            Assert.That(confirmation["message"].M["message_type"].S, Is.EqualTo("PaymentConfirmed"));
+        else
+            Assert.That(confirmation, Is.Empty);
+    }
+
+    [TestCase("created", "created", ChargeStatus.Pending, PaymentStatus.Pending)]
+    [TestCase("expired", "created", ChargeStatus.Expired, PaymentStatus.Pending)]
+    [TestCase("expired", "expired", ChargeStatus.Expired, PaymentStatus.Expired)]
+    [TestCase("expired", null, ChargeStatus.Expired, null)]
+    [TestCase("canceled", "canceled", ChargeStatus.Cancelled, PaymentStatus.Cancelled)]
+    public async Task ProcessorMapsTheOrderAndTheIdentifiedTransactionIndependently(
+        string orderStatus, string? transactionStatus, ChargeStatus expectedCharge, PaymentStatus? expectedPayment)
+    {
+        var charge = await CreateChargeAsync();
+        var verified = Credit(charge);
+        var transactions = transactionStatus is null
+            ? Array.Empty<ProviderTransaction>()
+            : new[] { verified.Transactions[0] with { Status = transactionStatus, StatusDetail = null } };
+        var provider = new StubProvider(verified with
+        {
+            Status = orderStatus, PaidAmount = null, Transactions = transactions, QrData = "qr"
+        });
+        var order = new OrderStateReader(new("WaitingForPayment", charge.QuoteVersion));
+        var processor = new NotificationProcessor(events, provider, ledger, notifications, order, clock);
+        var notice = Notice(charge.Provider.ResourceId!);
+        await events.RegisterAsync(notice);
+
+        await processor.ProcessAsync(notice.EventKey, default);
+
+        Assert.That((await events.FindAsync(notice.EventKey))!.Status, Is.EqualTo(IntegrationEventStatus.Processed));
+        Assert.That((await ledger.FindCurrentChargeAsync(charge.OrderId))!.Status, Is.EqualTo(expectedCharge));
+        Assert.That((await ledger.FindPaymentAsync(charge.ChargeId, "payment-1"))?.Status, Is.EqualTo(expectedPayment));
+        Assert.That(await ReadEventItemAsync(ConfirmationKey(charge)), Is.Empty);
+        Assert.That(order.Calls, Is.Zero);
     }
 
     private async Task<Charge> CreateChargeAsync()

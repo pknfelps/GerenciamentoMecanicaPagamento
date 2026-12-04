@@ -121,7 +121,7 @@ public sealed class MercadoPagoOrdersClientTests
             Assert.That(result.PaidAmount, Is.EqualTo(125.40m));
             Assert.That(result.Currency, Is.EqualTo("BRL"));
             Assert.That(result.Transactions.Single(), Is.EqualTo(
-                new ProviderTransaction("PAYTST2", "processed", 125.40m, "BRL", "accredited", "bank_transfer")));
+                new ProviderTransaction("PAYTST2", "processed", 125.40m, "BRL", "accredited", "bank_transfer", PaidAmount: 125.40m)));
         });
     }
 
@@ -268,7 +268,7 @@ public sealed class MercadoPagoOrdersClientTests
         Content = new StringContent(body, Encoding.UTF8, "application/json")
     };
 
-    private sealed class Fixture : IDisposable
+    internal sealed class Fixture : IDisposable
     {
         private readonly ServiceProvider services;
         public StubSecretsManager Secrets { get; }
@@ -306,7 +306,7 @@ public sealed class MercadoPagoOrdersClientTests
             send(request, cancellationToken);
     }
 
-    private sealed class StubSecretsManager(string token)
+    internal sealed class StubSecretsManager(string token)
         : AmazonSecretsManagerClient(new AnonymousAWSCredentials(), RegionEndpoint.USEast1)
     {
         public List<string> RequestedIds { get; } = [];

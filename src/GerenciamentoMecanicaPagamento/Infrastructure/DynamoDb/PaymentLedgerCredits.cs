@@ -126,12 +126,8 @@ internal sealed partial class DynamoDbPaymentLedger
     }
 
     private static string? NotificationError(Charge charge, ProviderOrder order, ProviderTransaction credit, string? reviewReason) =>
-        reviewReason == "amount_or_currency_mismatch" || !MatchesAmountAndCurrency(charge, order, credit)
+        reviewReason == "amount_or_currency_mismatch" || !order.MatchesAccreditedPayment(credit, charge.Amount, charge.Currency)
             ? "amount_or_currency_mismatch" : null;
-
-    private static bool MatchesAmountAndCurrency(Charge charge, ProviderOrder order, ProviderTransaction credit) =>
-        charge.Amount == order.TotalAmount && charge.Amount == order.PaidAmount && charge.Amount == credit.Amount &&
-        charge.Currency == order.Currency && charge.Currency == credit.Currency;
 
     private Payment BuildPayment(Charge charge, ProviderTransaction attempt, PaymentStatus status, Payment? existing, string? reason = null)
     {
@@ -147,7 +143,7 @@ internal sealed partial class DynamoDbPaymentLedger
             return "charge_replaced";
         if (charge.ConfirmedPaymentId is not null)
             return "additional_credit";
-        if (!MatchesAmountAndCurrency(charge, order, credit))
+        if (!order.MatchesAccreditedPayment(credit, charge.Amount, charge.Currency))
             return "amount_or_currency_mismatch";
         if (!awaiting)
             return "order_not_awaiting_payment";
