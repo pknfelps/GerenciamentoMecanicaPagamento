@@ -86,6 +86,20 @@ dotnet run --project src/GerenciamentoMecanicaPagamento --no-launch-profile -- -
 
 O host responde em `GET /health/live`. Para rodar a suíte completa, mantenha o Docker disponível. Os testes de persistência sobem um container descartável do DynamoDB Local e verificam as consultas, a revisão, as transações e as decisões concorrentes.
 
+### Cobertura de linhas
+
+Com o `dotnet-coverage` disponível e as dependências locais dos testes acima em execução, rode na raiz:
+
+```sh
+dotnet build GerenciamentoMecanicaPagamento.slnx -c Release
+dotnet-coverage collect "dotnet test GerenciamentoMecanicaPagamento.slnx -c Release --no-build --no-restore" --settings coverage.config.xml --output artifacts/coverage/Pagamento.cobertura.xml --output-format cobertura
+```
+
+O relatório Cobertura conta as linhas executáveis e cobertas do assembly `GerenciamentoMecanicaPagamento`.
+O filtro exclui assemblies de teste e dependências externas. O código marcado como gerado também fica fora da medição.
+
+Para incluir os testes do SQS na coleta, defina `SAGA_SQS_TEST_MANIFEST` conforme a seção [Publicador da outbox](#publicador-da-outbox).
+
 ## Consumidor SQS
 
 Ative o consumidor com `Inbox__Enabled=true`, `Inbox__Region` e `Inbox__QueueName`, usando o nome da fila de entrada deste serviço. Quando os dois processos estiverem ativos, configure a mesma região para `Inbox` e `Outbox`.
