@@ -61,6 +61,111 @@ public sealed class MercadoPagoWebhookTests : DynamoDbLocalTests
         Assert.That(host.Secrets.RequestedIds, Is.EqualTo(new[] { SecretId }));
     }
 
+    [TestCase("23.50", true)]
+    [TestCase("23.49", false)]
+    public async Task SignedNoticePublishesConfirmationOnlyAfterCheckingTheProviderOrder(string paidAmount, bool shouldSettle)
+    {
+        var clock = new TestClock();
+        await using var host = await StartAsync(clock: clock);
+        var order = OrderId();
+        var eventId = Guid.NewGuid().ToString("N");
+        var eventKey = $"mercado-pago:event:{eventId}";
+        var now = clock.GetUtcNow();
+        var quotes = new DynamoDbQuoteStore(Client, QuotesTable, EventsTable);
+        var quote = new Quote(Guid.NewGuid(), 1, Guid.NewGuid(), now,
+            [new(QuoteItemType.Service, Guid.NewGuid(), "Reparo", 1, 23.50m, 23.50m)]);
+        Assert.That(await quotes.TryIssueAsync(quote, null, default), Is.True);
+        Assert.That(await quotes.TryDecideAsync(quote.Decide(Guid.NewGuid(), QuoteDecisionType.Approve, null, now), default),
+            Is.True);
+        var ledger = new DynamoDbPaymentLedger(Client, quotes, clock,
+            new(ChargesTable, OrderChargeStateTable, PaymentsTable, EventsTable, ChargesByOrder));
+        var charge = (await ledger.StartChargeAsync(new(quote.OrderId, quote.Version, quote.LockOperationId)))!;
+        await ledger.RecordChargeOutcomeAsync(charge.ChargeId, new(ChargeStatus.Pending, order, "synthetic-qr"));
+        var outboxKey = $"outbox#charge#{charge.ChargeId:D}#payment-confirmed";
+        const string providerPaymentId = "TEST-PAYMENT";
+
+        async Task<Dictionary<string, AttributeValue>> ReadConfirmationAsync() =>
+            (await Client.GetItemAsync(EventsTable, IntegrationEventDocument.Key(outboxKey), true)).Item ?? [];
+
+        using var delivery = Delivery(order, Payload(order, "order.processed", eventId));
+        using var response = await host.Client.SendAsync(delivery);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That((await host.Store.FindAsync(eventKey))?.Status, Is.EqualTo(IntegrationEventStatus.Pending));
+        Assert.That((await ledger.FindChargeAsync(charge.ChargeId))?.Status, Is.EqualTo(ChargeStatus.Pending));
+        Assert.That(await ledger.FindPaymentAsync(charge.ChargeId, providerPaymentId), Is.Null);
+        Assert.That(await ReadConfirmationAsync(), Is.Empty);
+
+        var providerCalls = 0;
+        using var provider = new MercadoPagoOrdersClientTests.Fixture((request, _) =>
+        {
+            providerCalls++;
+            Assert.That(request.Method, Is.EqualTo(HttpMethod.Get));
+            Assert.That(request.RequestUri!.AbsolutePath, Is.EqualTo($"/v1/orders/{order}"));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new
+                {
+                    id = order,
+                    external_reference = charge.ChargeId.ToString("D"),
+                    type = "qr",
+                    status = "processed",
+                    currency = "BRL",
+                    total_amount = "23.50",
+                    total_paid_amount = paidAmount,
+                    transactions = new
+                    {
+                        payments = new[]
+                        {
+                            new
+                            {
+                                id = providerPaymentId, status = "processed", status_detail = "accredited",
+                                amount = "23.50", paid_amount = paidAmount, currency = "BRL"
+                            }
+                        }
+                    }
+                })
+            });
+        });
+        var processor = new NotificationProcessor(host.Store, provider.Provider, ledger, ledger,
+            new AwaitingPaymentOrder(quote.OrderId, quote.Version), clock);
+        await processor.ProcessAsync(eventKey, default);
+
+        var recorded = (await host.Store.FindAsync(eventKey))!;
+        var storedCharge = (await ledger.FindChargeAsync(charge.ChargeId))!;
+        var payment = (await ledger.FindPaymentAsync(charge.ChargeId, providerPaymentId))!;
+        var confirmation = await ReadConfirmationAsync();
+        Assert.Multiple(() =>
+        {
+            Assert.That(recorded.Status, Is.EqualTo(shouldSettle ? IntegrationEventStatus.Processed : IntegrationEventStatus.Failed));
+            Assert.That(recorded.LastErrorCode, Is.EqualTo(shouldSettle ? null : "amount_or_currency_mismatch"));
+            Assert.That(storedCharge.Status, Is.EqualTo(shouldSettle ? ChargeStatus.Paid : ChargeStatus.Pending));
+            Assert.That(storedCharge.ConfirmedPaymentId, Is.EqualTo(shouldSettle ? providerPaymentId : null));
+            Assert.That(payment.Status, Is.EqualTo(shouldSettle ? PaymentStatus.Approved : PaymentStatus.ReviewRequired));
+        });
+        if (shouldSettle)
+        {
+            var message = confirmation["message"].M;
+            Assert.That(message["message_type"].S, Is.EqualTo("PaymentConfirmed"));
+            Assert.That(message["charge_id"].S, Is.EqualTo(charge.ChargeId.ToString("D")));
+        }
+        else
+        {
+            Assert.That(confirmation, Is.Empty);
+        }
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+        using var retry = Delivery(order, Payload(order, "order.processed", eventId));
+        using var retryResponse = await host.Client.SendAsync(retry);
+        Assert.That(retryResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        await processor.ProcessAsync(eventKey, default);
+
+        Assert.That(providerCalls, Is.EqualTo(1));
+        Assert.That(await host.Store.FindAsync(eventKey), Is.EqualTo(recorded));
+        Assert.That(await ledger.FindPaymentAsync(charge.ChargeId, providerPaymentId), Is.EqualTo(payment));
+        Assert.That((await ReadConfirmationAsync()).GetValueOrDefault("message_id")?.S,
+            Is.EqualTo(confirmation.GetValueOrDefault("message_id")?.S));
+    }
+
     [Test]
     public async Task AnOrderWithoutEventIdUsesOrderActionAndVersion()
     {
@@ -251,6 +356,15 @@ public sealed class MercadoPagoWebhookTests : DynamoDbLocalTests
             Client.Dispose();
             await app.DisposeAsync();
             Secrets.Dispose();
+        }
+    }
+
+    private sealed class AwaitingPaymentOrder(Guid expectedOrder, int quoteVersion) : IOrderPaymentState
+    {
+        public Task<OrderPaymentState?> ReadPaymentStateAsync(Guid orderId, CancellationToken cancellationToken)
+        {
+            Assert.That(orderId, Is.EqualTo(expectedOrder));
+            return Task.FromResult<OrderPaymentState?>(new("WaitingForPayment", quoteVersion));
         }
     }
 
