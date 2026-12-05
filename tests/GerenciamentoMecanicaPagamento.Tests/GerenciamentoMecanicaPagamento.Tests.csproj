@@ -28,4 +28,12 @@
     <ProjectReference Include="../../src/GerenciamentoMecanicaPagamento/GerenciamentoMecanicaPagamento.csproj" />
     <Using Include="NUnit.Framework" />
   </ItemGroup>
+  <ItemGroup Condition="'$(BddMercadoPago)' == 'true'">
+    <PackageReference Include="WireMock.Net" Version="2.35.0" />
+    <Compile Include="../../../GerenciamentoMecanicaInfraestrutura/tests/bdd/Support/MercadoPago/*.cs"
+             Link="BddMercadoPago/%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(BddMercadoPago)' != 'true'">
+    <Compile Remove="BddMercadoPago/**/*.cs" />
+  </ItemGroup>
 </Project>

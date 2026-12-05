@@ -47,7 +47,8 @@ if (!commandOnly || replaceCharge || cancelCharge)
     OrderCustomerHttpAccess.Register(builder.Services, builder.Configuration);
 }
 if (!commandOnly || replaceCharge || cancelCharge || refundCharge)
-    MercadoPagoOrdersClient.Register(builder.Services, builder.Configuration);
+    MercadoPagoOrdersClient.Register(builder.Services, builder.Configuration,
+        builder.Environment.IsEnvironment("Bdd"));
 
 if (!commandOnly)
 {
