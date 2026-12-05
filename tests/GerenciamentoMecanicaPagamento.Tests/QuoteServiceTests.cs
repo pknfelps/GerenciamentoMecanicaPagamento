@@ -58,6 +58,75 @@ public sealed class QuoteServiceTests
         Assert.That(fixture.Reader.Calls, Is.EqualTo(1));
     }
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task IssuanceCanResumeTheSameRequestAfterTheReservationBecomesAvailable(bool missing)
+    {
+        var fixture = CreateFixture();
+        var request = new IssueQuoteRequest(orderId, 1, lockId);
+        var locked = fixture.Reader.Reservation!;
+        fixture.Reader.Reservation = missing
+            ? null
+            : locked with { Status = ReservationStatus.Editable, LockOperationId = null };
+
+        ExpectFailure(QuoteFailureKind.InvalidReservation, () => fixture.Service.IssueAsync(request));
+        Assert.That(await fixture.Store.FindLatestAsync(orderId, default), Is.Null);
+
+        fixture.Reader.Reservation = locked;
+        var issued = await fixture.Service.IssueAsync(request);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(issued.Version, Is.EqualTo(request.QuoteVersion));
+            Assert.That(issued.LockOperationId, Is.EqualTo(request.OperationId));
+            Assert.That(issued.Status, Is.EqualTo(QuoteStatus.AwaitingDecision));
+            Assert.That(fixture.Store.IssuanceCount, Is.EqualTo(1));
+            Assert.That(fixture.Reader.Calls, Is.EqualTo(2));
+        });
+    }
+
+    [TestCase(4, false)]
+    [TestCase(5, true)]
+    public async Task MaterialPriceMustRemainPositiveAfterRounding(int thousandths, bool accepted)
+    {
+        var fixture = CreateFixture();
+        var reservation = fixture.Reader.Reservation!;
+        fixture.Reader.Reservation = reservation with
+        {
+            Services = [],
+            Materials = [reservation.Materials[0] with { UnitPrice = thousandths / 1000m }]
+        };
+        var request = new IssueQuoteRequest(orderId, 1, lockId);
+
+        if (!accepted)
+        {
+            ExpectFailure(QuoteFailureKind.InvalidReservation, () => fixture.Service.IssueAsync(request));
+            Assert.That(fixture.Store.IssuanceCount, Is.Zero);
+            return;
+        }
+
+        var issued = await fixture.Service.IssueAsync(request);
+        Assert.That(issued.Items.Single().UnitPrice, Is.EqualTo(0.01m));
+        Assert.That(issued.Total, Is.EqualTo(0.02m));
+    }
+
+    [TestCase(QuoteDecisionType.Approve)]
+    [TestCase(QuoteDecisionType.Reject)]
+    public async Task FinalDecisionsPreventIssuingANewVersionEvenWithAnotherLock(QuoteDecisionType decision)
+    {
+        var fixture = CreateFixture();
+        var issued = await fixture.Service.IssueAsync(new(orderId, 1, lockId));
+        var decided = await fixture.Service.DecideAsync(new(orderId, issued.Version, customerId, decision));
+        var nextLock = Guid.NewGuid();
+        fixture.Reader.Reservation = fixture.Reader.Reservation! with { LockOperationId = nextLock };
+
+        ExpectFailure(QuoteFailureKind.Conflict, () => fixture.Service.IssueAsync(new(orderId, 2, nextLock)));
+
+        Assert.That(await fixture.Store.FindLatestAsync(orderId, default), Is.SameAs(decided));
+        Assert.That(fixture.Store.IssuanceCount, Is.EqualTo(1));
+        Assert.That(fixture.Reader.Calls, Is.EqualTo(1));
+    }
+
     [TestCase("missing")]
     [TestCase("different order")]
     [TestCase("editable")]
