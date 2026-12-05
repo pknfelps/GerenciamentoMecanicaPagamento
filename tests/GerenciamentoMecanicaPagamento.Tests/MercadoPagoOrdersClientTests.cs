@@ -274,6 +274,25 @@ public sealed class MercadoPagoOrdersClientTests
         Assert.Throws<InvalidOperationException>(() => MercadoPagoOrdersClient.Register(new ServiceCollection(), incomplete));
     }
 
+    [TestCase(false, "https://api.mercadopago.com/")]
+    [TestCase(true, "http://wiremock:8081/")]
+    public void TheSimulatorAddressIsUsedOnlyInBdd(bool bdd, string expected)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["DynamoDb:Region"] = "us-east-1",
+            ["MercadoPago:AccessTokenSecretId"] = SecretId,
+            ["MercadoPago:ExternalPosId"] = PosId,
+            ["MercadoPago:OrdersBaseUrl"] = "http://wiremock:8081/"
+        }).Build();
+        var registrations = new ServiceCollection();
+        MercadoPagoOrdersClient.Register(registrations, configuration, bdd);
+        using var services = registrations.BuildServiceProvider();
+        using var client = services.GetRequiredService<IHttpClientFactory>().CreateClient(MercadoPagoOrdersClient.ClientName);
+
+        Assert.That(client.BaseAddress, Is.EqualTo(new Uri(expected)));
+    }
+
     private static string OrderJson() => $$"""
         {
           "id": "{{OrderId}}", "type": "qr", "external_reference": "{{ChargeId:D}}",

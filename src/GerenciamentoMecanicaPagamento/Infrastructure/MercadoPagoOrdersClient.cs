@@ -24,7 +24,7 @@ internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsMan
         RespectNullableAnnotations = true
     };
 
-    internal static void Register(IServiceCollection services, IConfiguration configuration)
+    internal static void Register(IServiceCollection services, IConfiguration configuration, bool bdd = false)
     {
         var tokenSecretId = configuration["MercadoPago:AccessTokenSecretId"];
         var posId = configuration["MercadoPago:ExternalPosId"];
@@ -33,10 +33,11 @@ internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsMan
         if (string.IsNullOrWhiteSpace(tokenSecretId) || string.IsNullOrWhiteSpace(posId))
             throw new InvalidOperationException("Configure MercadoPago:AccessTokenSecretId e MercadoPago:ExternalPosId.");
 
+        var baseAddress = bdd ? ReadBddAddress(configuration) : new Uri("https://api.mercadopago.com/");
         MercadoPagoSecretStore.Register(services, configuration);
         services.AddHttpClient(ClientName, client =>
         {
-            client.BaseAddress = new Uri("https://api.mercadopago.com/");
+            client.BaseAddress = baseAddress;
             client.Timeout = TimeSpan.FromSeconds(10);
             client.MaxResponseContentBufferSize = 256 * 1024;
         }).RedactLoggedHeaders(_ => true)
@@ -47,6 +48,16 @@ internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsMan
             })
             .AddTypedClient<IPaymentProvider>((client, provider) =>
                 new MercadoPagoOrdersClient(client, provider.GetRequiredService<IAmazonSecretsManager>(), tokenSecretId, posId));
+    }
+
+    private static Uri ReadBddAddress(IConfiguration configuration)
+    {
+        if (!Uri.TryCreate(configuration["MercadoPago:OrdersBaseUrl"], UriKind.Absolute, out var address) ||
+            address.Scheme is not ("http" or "https") || address.AbsolutePath != "/" ||
+            address.Query.Length != 0 || address.Fragment.Length != 0 || address.UserInfo.Length != 0)
+            throw new InvalidOperationException("Configure MercadoPago:OrdersBaseUrl com a URL base do simulador no ambiente Bdd.");
+
+        return address;
     }
 
     public async Task<ProviderOrder> CreateAsync(ProviderChargeRequest charge, CancellationToken cancellationToken)
