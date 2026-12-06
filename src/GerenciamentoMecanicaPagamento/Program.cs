@@ -1,3 +1,4 @@
+using GerenciamentoMecanica.OpenApi;
 using GerenciamentoMecanicaPagamento.Infrastructure;
 using GerenciamentoMecanicaPagamento.Infrastructure.Authentication;
 using Amazon;
@@ -60,6 +61,8 @@ if (!commandOnly)
     builder.Services.AddInbox(builder.Configuration);
     builder.Services.AddNotificationWorker(builder.Configuration);
 }
+
+builder.Services.AddPublicOpenApi();
 
 await using var app = builder.Build();
 if (commandOnly)
