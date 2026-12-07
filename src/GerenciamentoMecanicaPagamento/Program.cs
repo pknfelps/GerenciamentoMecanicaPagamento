@@ -7,6 +7,7 @@ using GerenciamentoMecanicaPagamento.Application;
 using GerenciamentoMecanicaPagamento.Endpoints;
 using GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb;
 using GerenciamentoMecanicaPagamento.Infrastructure.Messaging;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 
 var resumeOutbox = args is ["--resume-outbox", ..];
 var resumeNotification = args is ["--resume-notification", ..];
@@ -18,7 +19,8 @@ var commandOnly = resumeOutbox || resumeNotification || replaceCharge || cancelC
 var builder = WebApplication.CreateBuilder(commandOnly ? [] : args);
 builder.Logging.AddJsonConsole(options => options.IncludeScopes = true);
 builder.Services.AddWorkloadAuthorization();
-builder.Services.AddHealthChecks();
+builder.Services.AddHealthChecks()
+    .AddCheck<PaymentStorageHealthCheck>("dynamodb", tags: ["ready"], timeout: TimeSpan.FromSeconds(2));
 builder.Services.AddSingleton<IAmazonDynamoDB>(_ =>
     new AmazonDynamoDBClient(RegionEndpoint.GetBySystemName(GetDynamoSetting("Region"))));
 builder.Services.AddSingleton<IQuoteStore>(services =>
@@ -53,6 +55,7 @@ if (!commandOnly || replaceCharge || cancelCharge || refundCharge)
 
 if (!commandOnly)
 {
+    await AwsRuntimeSecretStore.ConfigureJwtAsync(builder.Configuration);
     builder.Services.AddCustomerAuthorization(builder.Configuration);
     CatalogStockHttpReader.Register(builder.Services, builder.Configuration);
     MercadoPagoWebhookSecret.Register(builder.Services, builder.Configuration);
@@ -84,7 +87,9 @@ app.UseAuthorization();
 app.MapQuoteDecisions();
 app.MapPaymentDetails();
 app.MapMercadoPagoWebhook();
-app.MapHealthChecks("/health/live");
+app.MapHealthChecks("/health/startup", new HealthCheckOptions { Predicate = _ => false });
+app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
+app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = check => check.Tags.Contains("ready") });
 await app.RunAsync();
 
 string GetDynamoSetting(string name) =>
