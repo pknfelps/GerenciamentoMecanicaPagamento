@@ -34,7 +34,7 @@ internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsMan
             throw new InvalidOperationException("Configure MercadoPago:AccessTokenSecretId e MercadoPago:ExternalPosId.");
 
         var baseAddress = bdd ? ReadBddAddress(configuration) : new Uri("https://api.mercadopago.com/");
-        MercadoPagoSecretStore.Register(services, configuration);
+        AwsRuntimeSecretStore.Register(services, configuration);
         services.AddHttpClient(ClientName, client =>
         {
             client.BaseAddress = baseAddress;
@@ -178,7 +178,7 @@ internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsMan
         string? token;
         try
         {
-            token = await MercadoPagoSecretStore.ReadAsync(secrets, secretId, cancellationToken);
+            token = await AwsRuntimeSecretStore.ReadAsync(secrets, secretId, cancellationToken);
         }
         catch (Exception error) when (error is AmazonServiceException or AmazonClientException or HttpRequestException ||
             error is OperationCanceledException && !cancellationToken.IsCancellationRequested)

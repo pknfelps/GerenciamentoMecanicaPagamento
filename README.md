@@ -46,6 +46,18 @@ A emissão e a decisão gravam suas mensagens pendentes na mesma transação do 
 
 `IPaymentLedger` usa `DynamoDb__ChargesTable`, `DynamoDb__OrderChargeStateTable`, `DynamoDb__PaymentsTable` e `DynamoDb__ChargesByOrderIndex` para cobrança e tentativas. O ponteiro da OS guarda a cobrança inicial para reentregas de `ReservationCompleted` e a cobrança vigente para substituição e quitação. O índice atende à consulta de histórico.
 
+## Imagem e Kubernetes
+
+~~~bash
+docker build -t mecanica/pagamento:local .
+kubectl kustomize deploy/kubernetes/overlays/hom
+kubectl kustomize deploy/kubernetes/overlays/prd
+~~~
+
+O deploy aplica o digest de `mecanica/pagamento`. A API HTTP, o consumidor SQS e o publicador da outbox executam no mesmo processo. O ConfigMap fornece os nomes das tabelas, das filas e do Secret de JWT. Em Hom, configura também os Secrets do Mercado Pago, o identificador do caixa e o worker de notificações. O processo usa Pod Identity para ler os Secrets. Prd segue sem a integração do Mercado Pago até receber seu próprio caixa e Secrets.
+
+`/health/startup` confirma a inicialização. `/health/live` verifica o processo. `/health/ready` verifica se as cinco tabelas e os índices `ChargesByOrder`, `OutboxWork` e `NotificationWork` estão ativos, com chamadas de leitura ao DynamoDB.
+
 Uma quitação válida registra a tentativa, marca a cobrança vigente como paga e grava `PaymentConfirmed` em `IntegrationEvents` na mesma transação. O crédito de uma cobrança substituída ou uma tentativa adicional fica em `REVIEW_REQUIRED`. A devolução manual guarda uma operação por cobrança e só é admitida quando o crédito excedente e a quitação original pertencem a orders distintas do provedor.
 
 `IntegrationEvents` também registra os avisos do provedor por `event_key`. Uma gravação condicional preserva o primeiro recebimento. O token e o prazo da tentativa controlam a aquisição, a conclusão e a retomada. Quando um aviso altera cobrança ou tentativa, o serviço grava a conclusão ou a falha do aviso na mesma transação dos efeitos financeiros.

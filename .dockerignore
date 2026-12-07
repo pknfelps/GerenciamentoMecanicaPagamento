@@ -1,0 +1,8 @@
+**
+!.dockerignore
+!Dockerfile
+!src/
+!src/GerenciamentoMecanicaPagamento/
+!src/GerenciamentoMecanicaPagamento/**
+**/bin
+**/obj
