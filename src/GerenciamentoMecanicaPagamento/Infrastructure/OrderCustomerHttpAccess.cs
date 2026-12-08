@@ -46,12 +46,7 @@ internal sealed class OrderCustomerHttpAccess(
                 client.Timeout = TimeSpan.FromSeconds(2);
                 client.MaxResponseContentBufferSize = 64 * 1024;
             }).RedactLoggedHeaders(_ => true)
-                .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
-                {
-                    AllowAutoRedirect = false,
-                    UseCookies = false,
-                    UseProxy = false
-                });
+                .ConfigurePrimaryHttpMessageHandler(() => InternalServiceTransport.Create(configuration));
             return tokenFile;
         }
     }

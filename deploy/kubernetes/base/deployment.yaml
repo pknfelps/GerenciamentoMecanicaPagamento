@@ -20,8 +20,33 @@ spec:
         app.kubernetes.io/name: pagamento
     spec:
       serviceAccountName: pagamento
+      volumes:
+        - name: internal-service-tls
+          secret:
+            secretName: internal-service-tls
+            defaultMode: 0440
+        - name: internal-service-tokens
+          projected:
+            defaultMode: 0444
+            sources:
+              - serviceAccountToken:
+                  audience: mecanica:atendimento
+                  expirationSeconds: 600
+                  path: atendimento
+              - serviceAccountToken:
+                  audience: mecanica:os
+                  expirationSeconds: 600
+                  path: os
+              - serviceAccountToken:
+                  audience: mecanica:catalogo-estoque
+                  expirationSeconds: 600
+                  path: catalogo-estoque
+        - name: internal-service-ca
+          configMap:
+            name: internal-service-ca
       securityContext:
         runAsNonRoot: true
+        fsGroup: 1654
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -30,9 +55,21 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+            - name: https
+              containerPort: 8443
           envFrom:
             - configMapRef:
                 name: pagamento-runtime
+          volumeMounts:
+            - name: internal-service-tls
+              mountPath: /var/run/secrets/mecanica/internal-tls
+              readOnly: true
+            - name: internal-service-tokens
+              mountPath: /var/run/secrets/mecanica/internal-tokens
+              readOnly: true
+            - name: internal-service-ca
+              mountPath: /etc/mecanica/internal-ca
+              readOnly: true
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

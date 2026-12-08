@@ -36,7 +36,7 @@ internal sealed class CatalogStockHttpReader(HttpClient client, string tokenFile
             http.Timeout = TimeSpan.FromSeconds(2);
         })
             .RedactLoggedHeaders(_ => true)
-            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false })
+            .ConfigurePrimaryHttpMessageHandler(() => InternalServiceTransport.Create(configuration))
             .AddTypedClient<IReservationReader>((http, _) => new CatalogStockHttpReader(http, tokenPath));
     }
 
