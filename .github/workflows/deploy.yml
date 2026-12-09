@@ -11,11 +11,11 @@ on:
         required: true
         options: [hom, prd]
       revision:
-        description: Commit SHA approved by CI
+        description: Integrated commit SHA
         type: string
         required: true
       ci_run_id:
-        description: ID of the approved CI run
+        description: ID of the approved pull request CI run
         type: string
         required: true
       ci_run_attempt:
@@ -31,6 +31,7 @@ on:
 
 permissions:
   actions: read
+  pull-requests: read
   contents: read
   id-token: write
 
@@ -41,7 +42,7 @@ jobs:
       (github.event_name == 'push' &&
         ((github.ref == 'refs/heads/develop' && vars.DEPLOY_AUTO_HOM == 'true') ||
          (github.ref == 'refs/heads/main' && vars.DEPLOY_AUTO_PRD == 'true')))
-    uses: pknfelps/GerenciamentoMecanicaInfraestrutura/.github/workflows/reusable-service-deploy.yml@aabcbcd90c073d0e7c55594cbf6dbb738d302c2e
+    uses: pknfelps/GerenciamentoMecanicaInfraestrutura/.github/workflows/reusable-service-deploy.yml@5d4a819e6a1a1049221c52551ba303636da13637
     with:
       environment: ${{ inputs.environment || (github.ref == 'refs/heads/develop' && 'hom' || 'prd') }}
       revision: ${{ inputs.revision || github.sha }}

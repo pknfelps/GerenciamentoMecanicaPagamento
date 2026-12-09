@@ -3,9 +3,6 @@ name: CI
 on:
   pull_request:
     branches: [develop, main]
-  push:
-    branches: [develop, main]
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,7 +14,7 @@ concurrency:
 jobs:
   ci:
     name: Service CI
-    uses: pknfelps/GerenciamentoMecanicaInfraestrutura/.github/workflows/reusable-service-ci.yml@86b67e317af199baa3b5539332046ce6df6780ef
+    uses: pknfelps/GerenciamentoMecanicaInfraestrutura/.github/workflows/reusable-service-ci.yml@5d4a819e6a1a1049221c52551ba303636da13637
     with:
       solution: GerenciamentoMecanicaPagamento.slnx
       assembly: GerenciamentoMecanicaPagamento
