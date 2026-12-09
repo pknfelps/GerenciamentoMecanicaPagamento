@@ -10,20 +10,8 @@ on:
         type: choice
         required: true
         options: [hom, prd]
-      revision:
-        description: Integrated commit SHA
-        type: string
-        required: true
-      ci_run_id:
-        description: ID of the approved pull request CI run
-        type: string
-        required: true
-      ci_run_attempt:
-        description: Approved attempt of the CI run
-        type: number
-        default: 1
       image_digest:
-        description: Existing image digest to reapply
+        description: Expected image digest for the current branch revision
         type: string
       environment_lock:
         description: Lock receipt provided by the coordinating operation
@@ -42,12 +30,9 @@ jobs:
       (github.event_name == 'push' &&
         ((github.ref == 'refs/heads/develop' && vars.DEPLOY_AUTO_HOM == 'true') ||
          (github.ref == 'refs/heads/main' && vars.DEPLOY_AUTO_PRD == 'true')))
-    uses: pknfelps/GerenciamentoMecanicaInfraestrutura/.github/workflows/reusable-service-deploy.yml@5d4a819e6a1a1049221c52551ba303636da13637
+    uses: pknfelps/GerenciamentoMecanicaInfraestrutura/.github/workflows/reusable-service-deploy.yml@e79513c7b45cf6fa15e22cec5f3e796d39e08a7c
     with:
       environment: ${{ inputs.environment || (github.ref == 'refs/heads/develop' && 'hom' || 'prd') }}
-      revision: ${{ inputs.revision || github.sha }}
-      ci_run_id: ${{ inputs.ci_run_id || '' }}
-      ci_run_attempt: ${{ inputs.ci_run_attempt || 1 }}
       ecr_repository: mecanica/pagamento
       openapi_component: pagamento
       dockerfile: Dockerfile
