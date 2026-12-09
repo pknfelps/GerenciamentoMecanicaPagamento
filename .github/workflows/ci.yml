@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [develop, main]
   push:
-    branches: [feature/req-06-cobertura-testes-por-servico]
+    branches: [develop, main]
   workflow_dispatch:
 
 permissions:
@@ -15,14 +15,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  coverage:
-    name: Coverage
-    uses: pknfelps/GerenciamentoMecanicaInfraestrutura/.github/workflows/reusable-dotnet-coverage.yml@c30b4c5bb1dfac1ce052a8d9eb8ebd0b434e09d1
+  ci:
+    name: Service CI
+    uses: pknfelps/GerenciamentoMecanicaInfraestrutura/.github/workflows/reusable-service-ci.yml@86b67e317af199baa3b5539332046ce6df6780ef
     with:
       solution: GerenciamentoMecanicaPagamento.slnx
       assembly: GerenciamentoMecanicaPagamento
       saga_sqs: true
       sonar_project_key: ${{ vars.SONAR_PROJECT_KEY }}
       sonar_organization: ${{ vars.SONAR_ORGANIZATION }}
+      kubernetes_overlays: |
+        deploy/kubernetes/overlays/hom
+        deploy/kubernetes/overlays/prd
+      openapi_projects: '{"pagamento":"src/GerenciamentoMecanicaPagamento/GerenciamentoMecanicaPagamento.csproj"}'
+      dockerfiles: Dockerfile
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
