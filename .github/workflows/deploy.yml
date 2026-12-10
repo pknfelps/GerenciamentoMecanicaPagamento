@@ -1,0 +1,25 @@
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment (develop to hom, main to prd)
+        type: choice
+        required: true
+        options: [hom, prd]
+      environment_lock:
+        description: Lock receipt provided by the coordinating operation
+        type: string
+
+permissions: {}
+
+jobs:
+  selecionar-develop:
+    name: Selecionar develop para Hom
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Indicar a branch do ambiente
+        run: |
+          echo '::error::Em Use workflow from, selecione a branch develop para executar em Hom.'
+          exit 1
