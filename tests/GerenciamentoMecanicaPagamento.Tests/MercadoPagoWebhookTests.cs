@@ -200,8 +200,8 @@ public sealed class MercadoPagoWebhookTests : DynamoDbLocalTests
     public async Task InvalidSignatureOrAmbiguousSignedFieldsPreventRegistration(string scenario, string reason,
         bool signaturePresent, bool requestIdPresent)
     {
-        var warnings = new WebhookWarnings();
-        await using var host = await StartAsync(warnings: warnings);
+        var logs = new WebhookLogs();
+        await using var host = await StartAsync(logs: logs);
         var order = OrderId();
         var eventId = Guid.NewGuid().ToString("N");
         using var request = Delivery(order, Payload(order, "order.processed", eventId),
@@ -232,7 +232,7 @@ public sealed class MercadoPagoWebhookTests : DynamoDbLocalTests
         using var response = await host.Client.SendAsync(request);
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
         Assert.That(await host.Store.FindAsync($"mercado-pago:event:{eventId}"), Is.Null);
-        var warning = warnings.Entries.Single();
+        var warning = logs.Entries.Single();
         Assert.Multiple(() =>
         {
             Assert.That(warning.Keys, Is.EquivalentTo(new[] { "Reason", "SignaturePresent", "RequestIdPresent", "{OriginalFormat}" }));
@@ -242,57 +242,54 @@ public sealed class MercadoPagoWebhookTests : DynamoDbLocalTests
         });
     }
 
-    [TestCase("previous-key", "PreviousKeyMatches")]
-    [TestCase("lowercase-id", "CurrentLowercaseMatches")]
-    [TestCase("external-reference", "CurrentExternalReferenceMatches")]
-    [TestCase("other-order", null)]
-    [TestCase("production", null)]
-    public async Task SignatureDiagnosticsOnlyCompareTheSelectedOrderAndKeepRejecting(string scenario, string? expectedMatch)
+    [TestCase("Staging", true, true, true)]
+    [TestCase("Staging", true, false, true)]
+    [TestCase("Staging", false, false, false)]
+    [TestCase("Production", true, false, false)]
+    public async Task SignatureDiagnosticsRecordOnlyVerificationInputsAndFingerprintInEnabledStaging(
+        string environmentName, bool diagnosticsEnabled, bool validSignature, bool expectedLog)
     {
-        var warnings = new WebhookWarnings();
-        var order = $"ORDTST{Guid.NewGuid():N}".ToUpperInvariant();
-        var diagnosticOrder = scenario == "other-order" ? $"ORDTST{Guid.NewGuid():N}".ToUpperInvariant() : order;
-        await using var host = await StartAsync(warnings: warnings, diagnosticOrderId: diagnosticOrder,
-            environmentName: scenario == "production" ? "Production" : "Staging");
-        const string previousKey = "synthetic-previous-webhook-key";
-        host.Secrets.PreviousValue = previousKey;
+        var logs = new WebhookLogs();
+        await using var host = await StartAsync(logs: logs, diagnosticsEnabled: diagnosticsEnabled,
+            environmentName: environmentName);
+        var order = OrderId();
         var externalReference = Guid.NewGuid().ToString("D");
         var eventId = Guid.NewGuid().ToString("N");
-        var signedId = scenario switch
-        {
-            "lowercase-id" => order.ToLowerInvariant(),
-            "external-reference" => externalReference,
-            _ => order
-        };
-        var key = scenario is "previous-key" or "other-order" or "production" ? previousKey : TestSecret;
-        using var message = Delivery(signedId, Payload(order, "order.processed", eventId), key);
+        using var message = Delivery(order, Payload(order, "order.processed", eventId),
+            validSignature ? TestSecret : "another-fake-key");
         message.RequestUri = new($"/webhooks/mercado-pago?data.id={order}&type=order&data.external_reference={externalReference}",
             UriKind.Relative);
+        var requestId = message.Headers.GetValues("x-request-id").Single();
+        var signatureHex = message.Headers.GetValues("x-signature").Single().Split(",v1=")[1];
+        var expectedFingerprint = Convert.ToHexString(SHA256.HashData(Convert.FromHexString(signatureHex)));
 
         using var response = await host.Client.SendAsync(message);
 
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
-        Assert.That(await host.Store.FindAsync($"mercado-pago:event:{eventId}"), Is.Null);
-        var comparisons = warnings.Entries.Where(entry => entry.ContainsKey("PreviousKeyStatus")).ToArray();
-        if (expectedMatch is null)
+        Assert.That(response.StatusCode, Is.EqualTo(validSignature ? HttpStatusCode.OK : HttpStatusCode.Unauthorized));
+        var registered = await host.Store.FindAsync($"mercado-pago:event:{eventId}");
+        Assert.That(registered is not null, Is.EqualTo(validSignature));
+        var diagnostics = logs.Entries.Where(entry => entry.ContainsKey("SignatureFingerprintSha256")).ToArray();
+        if (!expectedLog)
         {
-            Assert.That(comparisons, Is.Empty);
-            Assert.That(host.Secrets.RequestedVersions, Is.EqualTo(new string?[] { null }));
+            Assert.That(diagnostics, Is.Empty);
             return;
         }
 
-        var comparison = comparisons.Single();
+        var diagnostic = diagnostics.Single();
         Assert.Multiple(() =>
         {
-            Assert.That(host.Secrets.RequestedVersions, Is.EqualTo(new string?[] { null, "AWSPREVIOUS" }));
-            Assert.That(comparison["PreviousKeyStatus"], Is.EqualTo("Available"));
-            Assert.That(comparison.Where(field => field.Value is true).Select(field => field.Key),
-                Is.EqualTo(new[] { expectedMatch }));
-            Assert.That(comparison.Keys, Is.EquivalentTo(new[]
+            Assert.That(diagnostic.Keys, Is.EquivalentTo(new[]
             {
-                "PreviousKeyStatus", "PreviousKeyMatches", "CurrentLowercaseMatches", "PreviousLowercaseMatches",
-                "CurrentExternalReferenceMatches", "PreviousExternalReferenceMatches", "{OriginalFormat}"
+                "DataId", "ExternalReference", "ExternalReferenceCount", "ProviderRequestId", "SignatureTimestamp",
+                "SignatureFingerprintSha256", "SignatureMatches", "{OriginalFormat}"
             }));
+            Assert.That(diagnostic["DataId"], Is.EqualTo(order));
+            Assert.That(diagnostic["ExternalReference"], Is.EqualTo(externalReference));
+            Assert.That(diagnostic["ExternalReferenceCount"], Is.EqualTo(1));
+            Assert.That(diagnostic["ProviderRequestId"], Is.EqualTo(requestId));
+            Assert.That(diagnostic["SignatureTimestamp"], Is.EqualTo(Timestamp));
+            Assert.That(diagnostic["SignatureFingerprintSha256"], Is.EqualTo(expectedFingerprint));
+            Assert.That(diagnostic["SignatureMatches"], Is.EqualTo(validSignature));
         });
     }
 
@@ -372,8 +369,8 @@ public sealed class MercadoPagoWebhookTests : DynamoDbLocalTests
         Assert.That(host.Secrets.RequestedIds, Is.EqualTo(new[] { SecretId, SecretId }));
     }
 
-    private async Task<TestHost> StartAsync(string? table = null, TestClock? clock = null, WebhookWarnings? warnings = null,
-        string? diagnosticOrderId = null, string? environmentName = null)
+    private async Task<TestHost> StartAsync(string? table = null, TestClock? clock = null, WebhookLogs? logs = null,
+        bool diagnosticsEnabled = false, string? environmentName = null)
     {
         clock ??= new TestClock();
         var store = new DynamoDbIntegrationEventStore(Client, table ?? EventsTable, clock);
@@ -383,12 +380,12 @@ public sealed class MercadoPagoWebhookTests : DynamoDbLocalTests
             EnvironmentName = environmentName
         });
         builder.WebHost.UseTestServer();
-        if (warnings is not null)
-            builder.Logging.AddProvider(warnings);
+        if (logs is not null)
+            builder.Logging.AddProvider(logs);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["MercadoPago:WebhookSecretId"] = SecretId,
-            ["MercadoPago:WebhookSignatureDiagnosticOrderId"] = diagnosticOrderId,
+            ["MercadoPago:WebhookSignatureDiagnosticsEnabled"] = diagnosticsEnabled ? "true" : "false",
             ["DynamoDb:Region"] = "us-east-1"
         });
         builder.Services.AddSingleton<TimeProvider>(clock);
@@ -434,7 +431,7 @@ public sealed class MercadoPagoWebhookTests : DynamoDbLocalTests
         }
     }
 
-    private sealed class WebhookWarnings : ILoggerProvider, ILogger
+    private sealed class WebhookLogs : ILoggerProvider, ILogger
     {
         public List<Dictionary<string, object?>> Entries { get; } = [];
 
@@ -444,7 +441,7 @@ public sealed class MercadoPagoWebhookTests : DynamoDbLocalTests
                 ? this : NullLogger.Instance;
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => logLevel == LogLevel.Warning;
+        public bool IsEnabled(LogLevel logLevel) => logLevel is LogLevel.Information or LogLevel.Warning;
         public void Dispose() { }
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
@@ -475,20 +472,13 @@ public sealed class MercadoPagoWebhookTests : DynamoDbLocalTests
     {
         public StubSecrets() : base(new AnonymousAWSCredentials(), RegionEndpoint.USEast1) { }
         public List<string> RequestedIds { get; } = [];
-        public List<string?> RequestedVersions { get; } = [];
         public bool Available { get; set; } = true;
         public string Value { get; set; } = TestSecret;
-        public string? PreviousValue { get; set; }
 
         public override Task<GetSecretValueResponse> GetSecretValueAsync(GetSecretValueRequest request,
             CancellationToken cancellationToken = default)
         {
             RequestedIds.Add(request.SecretId);
-            RequestedVersions.Add(request.VersionStage);
-            if (request.VersionStage == "AWSPREVIOUS")
-                return PreviousValue is { } value
-                    ? Task.FromResult(new GetSecretValueResponse { SecretString = value })
-                    : Task.FromException<GetSecretValueResponse>(new Amazon.SecretsManager.Model.ResourceNotFoundException("Versão anterior ausente."));
             return Available
                 ? Task.FromResult(new GetSecretValueResponse { SecretString = Value })
                 : Task.FromException<GetSecretValueResponse>(new AmazonSecretsManagerException("Indisponibilidade simulada."));
