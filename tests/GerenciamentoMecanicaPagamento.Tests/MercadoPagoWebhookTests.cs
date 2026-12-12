@@ -193,7 +193,7 @@ public sealed class MercadoPagoWebhookTests : DynamoDbLocalTests
     [TestCase("other-secret", "SignatureMismatch", true, true)]
     [TestCase("missing-signature", "InvalidSignatureHeader", false, true)]
     [TestCase("missing-request-id", "InvalidRequestIdHeader", true, false)]
-    [TestCase("changed-id-casing", "SignatureMismatch", true, true)]
+    [TestCase("changed-id", "SignatureMismatch", true, true)]
     [TestCase("duplicate-timestamp", "InvalidSignatureFormat", true, true)]
     [TestCase("duplicate-signature", "InvalidSignatureFormat", true, true)]
     [TestCase("duplicate-query-id", "InvalidDataId", true, true)]
@@ -214,8 +214,8 @@ public sealed class MercadoPagoWebhookTests : DynamoDbLocalTests
             case "missing-request-id":
                 request.Headers.Remove("x-request-id");
                 break;
-            case "changed-id-casing":
-                request.RequestUri = new($"/webhooks/mercado-pago?data.id={order.ToLowerInvariant()}", UriKind.Relative);
+            case "changed-id":
+                request.RequestUri = new($"/webhooks/mercado-pago?data.id={OrderId()}", UriKind.Relative);
                 break;
             case "duplicate-timestamp":
             case "duplicate-signature":
@@ -407,7 +407,7 @@ public sealed class MercadoPagoWebhookTests : DynamoDbLocalTests
     private static HttpRequestMessage Delivery(string order, HttpContent body, string key = TestSecret)
     {
         var requestId = Guid.NewGuid().ToString("D");
-        var manifest = Encoding.UTF8.GetBytes($"id:{order};request-id:{requestId};ts:{Timestamp};");
+        var manifest = Encoding.UTF8.GetBytes($"id:{order.ToLowerInvariant()};request-id:{requestId};ts:{Timestamp};");
         using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(key));
         var signature = Convert.ToHexString(hmac.ComputeHash(manifest)).ToLowerInvariant();
         var request = new HttpRequestMessage(HttpMethod.Post, $"/webhooks/mercado-pago?data.id={order}&type=order") { Content = body };
