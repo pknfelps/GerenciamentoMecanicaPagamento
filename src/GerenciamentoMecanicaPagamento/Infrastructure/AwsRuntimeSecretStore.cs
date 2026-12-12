@@ -49,11 +49,12 @@ internal static class AwsRuntimeSecretStore
     }
 
     internal static async Task<string?> ReadAsync(IAmazonSecretsManager secrets, string secretId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, string? versionStage = null)
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budget.CancelAfter(TimeSpan.FromSeconds(5));
-        var secret = await secrets.GetSecretValueAsync(new GetSecretValueRequest { SecretId = secretId }, budget.Token);
+        var secret = await secrets.GetSecretValueAsync(
+            new GetSecretValueRequest { SecretId = secretId, VersionStage = versionStage }, budget.Token);
         return secret.SecretString?.Trim();
     }
 

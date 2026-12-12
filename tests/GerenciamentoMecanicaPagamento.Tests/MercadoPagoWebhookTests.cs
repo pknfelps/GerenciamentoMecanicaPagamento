@@ -8,6 +8,7 @@ using GerenciamentoMecanicaPagamento.Application;
 using GerenciamentoMecanicaPagamento.Domain;
 using GerenciamentoMecanicaPagamento.Endpoints;
 using GerenciamentoMecanicaPagamento.Infrastructure;
+using GerenciamentoMecanicaPagamento.Infrastructure.Authentication;
 using GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
@@ -241,6 +242,60 @@ public sealed class MercadoPagoWebhookTests : DynamoDbLocalTests
         });
     }
 
+    [TestCase("previous-key", "PreviousKeyMatches")]
+    [TestCase("lowercase-id", "CurrentLowercaseMatches")]
+    [TestCase("external-reference", "CurrentExternalReferenceMatches")]
+    [TestCase("other-order", null)]
+    [TestCase("production", null)]
+    public async Task SignatureDiagnosticsOnlyCompareTheSelectedOrderAndKeepRejecting(string scenario, string? expectedMatch)
+    {
+        var warnings = new WebhookWarnings();
+        var order = $"ORDTST{Guid.NewGuid():N}".ToUpperInvariant();
+        var diagnosticOrder = scenario == "other-order" ? $"ORDTST{Guid.NewGuid():N}".ToUpperInvariant() : order;
+        await using var host = await StartAsync(warnings: warnings, diagnosticOrderId: diagnosticOrder,
+            environmentName: scenario == "production" ? "Production" : "Staging");
+        const string previousKey = "synthetic-previous-webhook-key";
+        host.Secrets.PreviousValue = previousKey;
+        var externalReference = Guid.NewGuid().ToString("D");
+        var eventId = Guid.NewGuid().ToString("N");
+        var signedId = scenario switch
+        {
+            "lowercase-id" => order.ToLowerInvariant(),
+            "external-reference" => externalReference,
+            _ => order
+        };
+        var key = scenario is "previous-key" or "other-order" or "production" ? previousKey : TestSecret;
+        using var message = Delivery(signedId, Payload(order, "order.processed", eventId), key);
+        message.RequestUri = new($"/webhooks/mercado-pago?data.id={order}&type=order&data.external_reference={externalReference}",
+            UriKind.Relative);
+
+        using var response = await host.Client.SendAsync(message);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        Assert.That(await host.Store.FindAsync($"mercado-pago:event:{eventId}"), Is.Null);
+        var comparisons = warnings.Entries.Where(entry => entry.ContainsKey("PreviousKeyStatus")).ToArray();
+        if (expectedMatch is null)
+        {
+            Assert.That(comparisons, Is.Empty);
+            Assert.That(host.Secrets.RequestedVersions, Is.EqualTo(new string?[] { null }));
+            return;
+        }
+
+        var comparison = comparisons.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(host.Secrets.RequestedVersions, Is.EqualTo(new string?[] { null, "AWSPREVIOUS" }));
+            Assert.That(comparison["PreviousKeyStatus"], Is.EqualTo("Available"));
+            Assert.That(comparison.Where(field => field.Value is true).Select(field => field.Key),
+                Is.EqualTo(new[] { expectedMatch }));
+            Assert.That(comparison.Keys, Is.EquivalentTo(new[]
+            {
+                "PreviousKeyStatus", "PreviousKeyMatches", "CurrentLowercaseMatches", "PreviousLowercaseMatches",
+                "CurrentExternalReferenceMatches", "PreviousExternalReferenceMatches", "{OriginalFormat}"
+            }));
+        });
+    }
+
     [Test]
     public async Task BodyOrderMustMatchTheSignedQueryAndExistingEventKeepsItsIdentity()
     {
@@ -317,24 +372,30 @@ public sealed class MercadoPagoWebhookTests : DynamoDbLocalTests
         Assert.That(host.Secrets.RequestedIds, Is.EqualTo(new[] { SecretId, SecretId }));
     }
 
-    private async Task<TestHost> StartAsync(string? table = null, TestClock? clock = null, WebhookWarnings? warnings = null)
+    private async Task<TestHost> StartAsync(string? table = null, TestClock? clock = null, WebhookWarnings? warnings = null,
+        string? diagnosticOrderId = null, string? environmentName = null)
     {
         clock ??= new TestClock();
         var store = new DynamoDbIntegrationEventStore(Client, table ?? EventsTable, clock);
         var secrets = new StubSecrets();
-        var builder = WebApplication.CreateBuilder();
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            EnvironmentName = environmentName
+        });
         builder.WebHost.UseTestServer();
         if (warnings is not null)
             builder.Logging.AddProvider(warnings);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["MercadoPago:WebhookSecretId"] = SecretId,
+            ["MercadoPago:WebhookSignatureDiagnosticOrderId"] = diagnosticOrderId,
             ["DynamoDb:Region"] = "us-east-1"
         });
         builder.Services.AddSingleton<TimeProvider>(clock);
         builder.Services.AddSingleton<IIntegrationEventStore>(store);
         builder.Services.AddSingleton<IAmazonSecretsManager>(secrets);
         MercadoPagoWebhookSecret.Register(builder.Services, builder.Configuration);
+        MercadoPagoWebhookSignatureDiagnostics.Register(builder.Services, builder.Configuration, builder.Environment);
         var app = builder.Build();
         app.MapMercadoPagoWebhook();
         await app.StartAsync();
@@ -378,7 +439,9 @@ public sealed class MercadoPagoWebhookTests : DynamoDbLocalTests
         public List<Dictionary<string, object?>> Entries { get; } = [];
 
         public ILogger CreateLogger(string categoryName) =>
-            categoryName == nameof(MercadoPagoWebhookEndpoints) ? this : NullLogger.Instance;
+            categoryName == nameof(MercadoPagoWebhookEndpoints) ||
+            categoryName == typeof(MercadoPagoWebhookSignatureDiagnostics).FullName
+                ? this : NullLogger.Instance;
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => logLevel == LogLevel.Warning;
@@ -412,13 +475,20 @@ public sealed class MercadoPagoWebhookTests : DynamoDbLocalTests
     {
         public StubSecrets() : base(new AnonymousAWSCredentials(), RegionEndpoint.USEast1) { }
         public List<string> RequestedIds { get; } = [];
+        public List<string?> RequestedVersions { get; } = [];
         public bool Available { get; set; } = true;
         public string Value { get; set; } = TestSecret;
+        public string? PreviousValue { get; set; }
 
         public override Task<GetSecretValueResponse> GetSecretValueAsync(GetSecretValueRequest request,
             CancellationToken cancellationToken = default)
         {
             RequestedIds.Add(request.SecretId);
+            RequestedVersions.Add(request.VersionStage);
+            if (request.VersionStage == "AWSPREVIOUS")
+                return PreviousValue is { } value
+                    ? Task.FromResult(new GetSecretValueResponse { SecretString = value })
+                    : Task.FromException<GetSecretValueResponse>(new Amazon.SecretsManager.Model.ResourceNotFoundException("Versão anterior ausente."));
             return Available
                 ? Task.FromResult(new GetSecretValueResponse { SecretString = Value })
                 : Task.FromException<GetSecretValueResponse>(new AmazonSecretsManagerException("Indisponibilidade simulada."));
