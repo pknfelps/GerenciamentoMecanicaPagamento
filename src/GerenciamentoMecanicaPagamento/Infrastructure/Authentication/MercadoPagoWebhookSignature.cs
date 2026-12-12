@@ -4,17 +4,34 @@ using System.Text;
 
 namespace GerenciamentoMecanicaPagamento.Infrastructure.Authentication;
 
+internal enum MercadoPagoWebhookSignatureRejection
+{
+    None,
+    InvalidDataId,
+    InvalidRequestIdHeader,
+    InvalidSignatureHeader,
+    InvalidSignatureFormat,
+    SignatureMismatch
+}
+
 internal sealed record MercadoPagoWebhookSignature(string ResourceId, string RequestId, string Timestamp, byte[] Digest)
 {
-    internal static MercadoPagoWebhookSignature? Read(HttpRequest request)
+    internal const string RequestIdHeader = "x-request-id";
+    internal const string SignatureHeader = "x-signature";
+
+    internal static (MercadoPagoWebhookSignature? Signature, MercadoPagoWebhookSignatureRejection Rejection) Read(HttpRequest request)
     {
         var ids = request.Query["data.id"];
-        var requestIds = request.Headers["x-request-id"];
-        var headers = request.Headers["x-signature"];
-        if (ids.Count != 1 || ids[0] is not { } resourceId || !IsKeyPart(resourceId) ||
-            requestIds.Count != 1 || requestIds[0] is not { } requestId || !IsKeyPart(requestId) ||
-            headers.Count != 1 || headers[0] is not { Length: > 0 and <= 512 } header)
-            return null;
+        if (ids.Count != 1 || ids[0] is not { } resourceId || !IsKeyPart(resourceId))
+            return (null, MercadoPagoWebhookSignatureRejection.InvalidDataId);
+
+        var requestIds = request.Headers[RequestIdHeader];
+        if (requestIds.Count != 1 || requestIds[0] is not { } requestId || !IsKeyPart(requestId))
+            return (null, MercadoPagoWebhookSignatureRejection.InvalidRequestIdHeader);
+
+        var headers = request.Headers[SignatureHeader];
+        if (headers.Count != 1 || headers[0] is not { Length: > 0 and <= 512 } header)
+            return (null, MercadoPagoWebhookSignatureRejection.InvalidSignatureHeader);
 
         string? timestamp = null;
         string? hex = null;
@@ -22,7 +39,7 @@ internal sealed record MercadoPagoWebhookSignature(string ResourceId, string Req
         {
             var separator = part.IndexOf('=');
             if (separator <= 0)
-                return null;
+                return (null, MercadoPagoWebhookSignatureRejection.InvalidSignatureFormat);
             var name = part[..separator].Trim();
             var value = part[(separator + 1)..].Trim();
             switch (name)
@@ -34,20 +51,20 @@ internal sealed record MercadoPagoWebhookSignature(string ResourceId, string Req
                     hex = value;
                     break;
                 case "ts" or "v1":
-                    return null;
+                    return (null, MercadoPagoWebhookSignatureRejection.InvalidSignatureFormat);
             }
         }
 
         if (hex is not { Length: 64 } || !long.TryParse(timestamp, NumberStyles.None, CultureInfo.InvariantCulture, out var unix)
             || unix <= 0)
-            return null;
+            return (null, MercadoPagoWebhookSignatureRejection.InvalidSignatureFormat);
         try
         {
-            return new(resourceId, requestId, timestamp!, Convert.FromHexString(hex));
+            return (new(resourceId, requestId, timestamp!, Convert.FromHexString(hex)), MercadoPagoWebhookSignatureRejection.None);
         }
         catch (FormatException)
         {
-            return null;
+            return (null, MercadoPagoWebhookSignatureRejection.InvalidSignatureFormat);
         }
     }
 

@@ -13,6 +13,8 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
@@ -187,16 +189,18 @@ public sealed class MercadoPagoWebhookTests : DynamoDbLocalTests
         Assert.That(await host.Store.FindDueAsync(20), Does.Not.Contain($"mercado-pago:order:{order}:order.processed:"));
     }
 
-    [TestCase("other-secret")]
-    [TestCase("missing-signature")]
-    [TestCase("missing-request-id")]
-    [TestCase("changed-id-casing")]
-    [TestCase("duplicate-timestamp")]
-    [TestCase("duplicate-signature")]
-    [TestCase("duplicate-query-id")]
-    public async Task InvalidSignatureOrAmbiguousSignedFieldsPreventRegistration(string scenario)
+    [TestCase("other-secret", "SignatureMismatch", true, true)]
+    [TestCase("missing-signature", "InvalidSignatureHeader", false, true)]
+    [TestCase("missing-request-id", "InvalidRequestIdHeader", true, false)]
+    [TestCase("changed-id-casing", "SignatureMismatch", true, true)]
+    [TestCase("duplicate-timestamp", "InvalidSignatureFormat", true, true)]
+    [TestCase("duplicate-signature", "InvalidSignatureFormat", true, true)]
+    [TestCase("duplicate-query-id", "InvalidDataId", true, true)]
+    public async Task InvalidSignatureOrAmbiguousSignedFieldsPreventRegistration(string scenario, string reason,
+        bool signaturePresent, bool requestIdPresent)
     {
-        await using var host = await StartAsync();
+        var warnings = new WebhookWarnings();
+        await using var host = await StartAsync(warnings: warnings);
         var order = OrderId();
         var eventId = Guid.NewGuid().ToString("N");
         using var request = Delivery(order, Payload(order, "order.processed", eventId),
@@ -227,6 +231,14 @@ public sealed class MercadoPagoWebhookTests : DynamoDbLocalTests
         using var response = await host.Client.SendAsync(request);
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
         Assert.That(await host.Store.FindAsync($"mercado-pago:event:{eventId}"), Is.Null);
+        var warning = warnings.Entries.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(warning.Keys, Is.EquivalentTo(new[] { "Reason", "SignaturePresent", "RequestIdPresent", "{OriginalFormat}" }));
+            Assert.That(warning["Reason"], Is.EqualTo(reason));
+            Assert.That(warning["SignaturePresent"], Is.EqualTo(signaturePresent));
+            Assert.That(warning["RequestIdPresent"], Is.EqualTo(requestIdPresent));
+        });
     }
 
     [Test]
@@ -305,13 +317,15 @@ public sealed class MercadoPagoWebhookTests : DynamoDbLocalTests
         Assert.That(host.Secrets.RequestedIds, Is.EqualTo(new[] { SecretId, SecretId }));
     }
 
-    private async Task<TestHost> StartAsync(string? table = null, TestClock? clock = null)
+    private async Task<TestHost> StartAsync(string? table = null, TestClock? clock = null, WebhookWarnings? warnings = null)
     {
         clock ??= new TestClock();
         var store = new DynamoDbIntegrationEventStore(Client, table ?? EventsTable, clock);
         var secrets = new StubSecrets();
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
+        if (warnings is not null)
+            builder.Logging.AddProvider(warnings);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["MercadoPago:WebhookSecretId"] = SecretId,
@@ -356,6 +370,25 @@ public sealed class MercadoPagoWebhookTests : DynamoDbLocalTests
             Client.Dispose();
             await app.DisposeAsync();
             Secrets.Dispose();
+        }
+    }
+
+    private sealed class WebhookWarnings : ILoggerProvider, ILogger
+    {
+        public List<Dictionary<string, object?>> Entries { get; } = [];
+
+        public ILogger CreateLogger(string categoryName) =>
+            categoryName == nameof(MercadoPagoWebhookEndpoints) ? this : NullLogger.Instance;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => logLevel == LogLevel.Warning;
+        public void Dispose() { }
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(logLevel) && state is IEnumerable<KeyValuePair<string, object?>> fields)
+                Entries.Add(fields.ToDictionary(field => field.Key, field => field.Value));
         }
     }
 
