@@ -30,4 +30,5 @@ configMapGenerator:
       - MercadoPago__AccessTokenSecretId=/mecanica/hom/pagamento/mercado-pago-access-token
       - MercadoPago__ExternalPosId=MECANICAHOMCAIXA01
       - MercadoPago__WebhookSecretId=/mecanica/hom/pagamento/mercado-pago-webhook-secret
+      - MercadoPago__WebhookSignatureDiagnosticsEnabled=true
       - Notifications__Enabled=true
