@@ -45,10 +45,7 @@ internal static class MercadoPagoWebhookEndpoints
             var key = secret is null ? null : await secret.ReadAsync(deadline.Token);
             if (key is null)
                 return Unavailable();
-            var signatureMatches = signature.Matches(key);
-            request.HttpContext.RequestServices.GetService<MercadoPagoWebhookSignatureDiagnostics>()
-                ?.Log(request, signature, signatureMatches);
-            if (!signatureMatches)
+            if (!signature.Matches(key))
                 return RejectSignature(request, loggers, MercadoPagoWebhookSignatureRejection.SignatureMismatch);
 
             var body = await request.ReadFromJsonAsync<NotificationBody>(JsonOptions, deadline.Token);

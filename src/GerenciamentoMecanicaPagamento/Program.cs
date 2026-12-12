@@ -59,7 +59,6 @@ if (!commandOnly)
     builder.Services.AddCustomerAuthorization(builder.Configuration);
     CatalogStockHttpReader.Register(builder.Services, builder.Configuration);
     MercadoPagoWebhookSecret.Register(builder.Services, builder.Configuration);
-    MercadoPagoWebhookSignatureDiagnostics.Register(builder.Services, builder.Configuration, builder.Environment);
     builder.Services.AddScoped<PaymentDetailsReader>();
     builder.Services.AddOutbox(builder.Configuration);
     builder.Services.AddInbox(builder.Configuration);
