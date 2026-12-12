@@ -70,8 +70,8 @@ internal sealed record MercadoPagoWebhookSignature(string ResourceId, string Req
 
     internal bool Matches(string secret)
     {
-        // The provider's .NET verifier preserves the case of the signed identifiers.
-        var manifest = $"id:{ResourceId};request-id:{RequestId};ts:{Timestamp};";
+        // Order notifications sign data.id in lowercase; keep the original ID for reconciliation.
+        var manifest = $"id:{ResourceId.ToLowerInvariant()};request-id:{RequestId};ts:{Timestamp};";
         var expected = HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(manifest));
         return CryptographicOperations.FixedTimeEquals(expected, Digest);
     }
