@@ -23,11 +23,11 @@ internal static class MercadoPagoWebhookEndpoints
         endpoints.MapPost("/webhooks/mercado-pago", ReceiveAsync).AllowAnonymous();
 
     private static async Task<IResult> ReceiveAsync(HttpRequest request, IIntegrationEventStore events,
-        CancellationToken cancellationToken)
+        ILoggerFactory loggers, CancellationToken cancellationToken)
     {
-        var signature = MercadoPagoWebhookSignature.Read(request);
+        var (signature, rejection) = MercadoPagoWebhookSignature.Read(request);
         if (signature is null)
-            return TypedResults.Unauthorized();
+            return RejectSignature(request, loggers, rejection);
         if (!request.HasJsonContentType())
             return TypedResults.StatusCode(StatusCodes.Status415UnsupportedMediaType);
         if (request.ContentLength > MaxBodyBytes)
@@ -46,7 +46,7 @@ internal static class MercadoPagoWebhookEndpoints
             if (key is null)
                 return Unavailable();
             if (!signature.Matches(key))
-                return TypedResults.Unauthorized();
+                return RejectSignature(request, loggers, MercadoPagoWebhookSignatureRejection.SignatureMismatch);
 
             var body = await request.ReadFromJsonAsync<NotificationBody>(JsonOptions, deadline.Token);
             var notification = ReadNotification(body, signature.ResourceId);
@@ -76,6 +76,16 @@ internal static class MercadoPagoWebhookEndpoints
         {
             return Unavailable();
         }
+    }
+
+    private static IResult RejectSignature(HttpRequest request, ILoggerFactory loggers,
+        MercadoPagoWebhookSignatureRejection reason)
+    {
+        loggers.CreateLogger(nameof(MercadoPagoWebhookEndpoints)).LogWarning(
+            "Webhook Mercado Pago recusado. Motivo: {Reason}. XSignature presente: {SignaturePresent}. XRequestId presente: {RequestIdPresent}.",
+            reason.ToString(), request.Headers.ContainsKey(MercadoPagoWebhookSignature.SignatureHeader),
+            request.Headers.ContainsKey(MercadoPagoWebhookSignature.RequestIdHeader));
+        return TypedResults.Unauthorized();
     }
 
     private static ProviderNotification? ReadNotification(NotificationBody? body, string signedId)
