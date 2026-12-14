@@ -1,0 +1,32 @@
+name: Destroy
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Destino: develop/hom ou main/prd'
+        required: true
+        type: choice
+        default: hom
+        options: [hom, prd]
+      phase:
+        description: 'workload remove a aplicacao; resources remove os dados apos todos os consumidores'
+        required: true
+        type: choice
+        default: workload
+        options: [workload, resources]
+permissions: {}
+concurrency:
+  group: destroy-pagamento-${{ inputs.environment }}
+  cancel-in-progress: false
+jobs:
+  destroy:
+    uses: pknfelps/GerenciamentoMecanicaInfraestrutura/.github/workflows/reusable-service-destroy.yml@f42002d2c3630ab292fb87837d9f9e7059ad42fa
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    with:
+      environment: ${{ inputs.environment }}
+      component: pagamento
+      phase: ${{ inputs.phase }}
+      infrastructure_revision: f42002d2c3630ab292fb87837d9f9e7059ad42fa

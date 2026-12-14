@@ -121,3 +121,8 @@ O consumidor usa long polling e confirma a mensagem após aplicar a transação 
 Configure `CatalogStock__BaseUrl` com a URL base HTTPS de Catálogo e Estoque e `CatalogStock__ServiceAccountTokenFile` com o caminho absoluto do token projetado da ServiceAccount de Pagamento para a audiência `mecanica:catalogo-estoque`. O consumidor consulta `GET /internal/reservations/{order_id}` com timeout de dois segundos e lê o token a cada chamada.
 
 Ao consumir `GenerateQuote`, Pagamento exige a reserva da mesma OS em `LOCKED` com o bloqueio da mensagem. A transação de emissão grava a versão, a confirmação `QuoteIssued` na outbox e o recibo da mensagem. Reentregas recuperam a emissão registrada sem reler a reserva. Falhas de leitura ou bloqueios divergentes seguem a política de reentrega da fila.
+
+
+## Descarte
+
+O fluxo manual de remoção de workloads e recursos próprios está descrito em [Descarte do ambiente](deploy/DESTROY.md).
