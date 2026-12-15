@@ -2,6 +2,12 @@
 
 Serviço responsável pelas versões de orçamento, decisões do cliente, cobranças, tentativas de pagamento e registros de notificações do provedor.
 
+## Topologia e propriedade
+
+[Topologia e propriedade dos recursos da Fase 4](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/c46a44eff6b198a08edb62f0ee91141c5872dcda/docs/arquitetura/topologia.md).
+
+Este repositório mantém o workload de `pagamento`, cinco tabelas DynamoDB, índices `ChargesByOrder`, `OutboxWork` e `NotificationWork`, entrada SQS e DLQ. Não usa PostgreSQL. Infraestrutura mantém cluster, namespace, Pod Identity, referências de permissões e ingresso; o serviço opera sua imagem, dados e consumidores.
+
 ## Participação na Saga
 
 Pagamento emite a versão a partir da reserva bloqueada e publica a emissão e a decisão do cliente. A cobrança começa após `ReservationCompleted`. O crédito verificado gera `PaymentConfirmed`, e o encerramento de uma emissão inviável gera `CompensateQuote`.
