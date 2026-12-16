@@ -33,6 +33,8 @@ public sealed partial class SagaIntegrationTests : DynamoDbLocalTests
     private SagaInboxTransport ordersQueue = null!;
     private SagaInboxTransport catalogQueue = null!;
     private SagaInboxTransport paymentQueue = null!;
+    private SagaInboxTransport emailQueue = null!;
+    private OrderReferences references = null!;
     private SagaClock clock = null!;
     private readonly ILoggerFactory logs = LoggerFactory.Create(builder => builder.AddProvider(new SagaLogProvider()));
     private OrdersData.PostgreSqlOrderStore orderStore = null!;
@@ -86,11 +88,12 @@ public sealed partial class SagaIntegrationTests : DynamoDbLocalTests
         ordersQueue = await SagaInboxTransport.OpenAsync("os");
         catalogQueue = await SagaInboxTransport.OpenAsync("catalogo-estoque");
         paymentQueue = await SagaInboxTransport.OpenAsync("pagamento");
+        emailQueue = await SagaInboxTransport.OpenAsync("email");
         catalogScope = catalogHost.Services.CreateScope();
         catalog = new(catalogScope.ServiceProvider.GetRequiredService<Catalog.IReservations>());
         clock = new();
         orderStore = new(ordersDb, clock, logs.CreateLogger<OrdersData.PostgreSqlOrderStore>());
-        var references = new OrderReferences(orderStore);
+        references = new OrderReferences(orderStore);
         orders = new(orderStore, references, catalog, logs.CreateLogger<Orders.OrdersService>());
         quotes = new(Client, QuotesTable, EventsTable);
         paymentInbox = new(Client, EventsTable);
@@ -114,6 +117,8 @@ public sealed partial class SagaIntegrationTests : DynamoDbLocalTests
     {
         paymentServices?.Dispose();
         catalogScope?.Dispose();
+        if (emailQueue is not null)
+            await emailQueue.DisposeAsync();
         if (paymentQueue is not null)
             await paymentQueue.DisposeAsync();
         if (catalogQueue is not null)
@@ -151,9 +156,42 @@ public sealed partial class SagaIntegrationTests : DynamoDbLocalTests
 
     private async Task PublishOrdersAsync(string type, SagaInboxTransport to)
     {
+        await using var database = await ordersDb.OpenConnectionAsync();
+        var messageId = await database.QuerySingleAsync<Guid>("""
+            SELECT message_id FROM order_outbox
+            WHERE message_type = @Type AND status = 'PENDING'
+            ORDER BY next_attempt_at, created_at, message_id LIMIT 1
+            """, new { Type = type });
         var publisher = new OrdersMessages.OutboxPublisher(ordersDb, to.Client,
-            new(new Dictionary<string, string> { [type] = QueueName(to) }), clock, logs.CreateLogger<OrdersMessages.OutboxPublisher>());
-        Assert.That(await publisher.PublishNextAsync(default), Is.True, type);
+            new(new Dictionary<string, string>
+            {
+                ["GenerateQuote"] = QueueName(paymentQueue),
+                ["RepairCompleted"] = QueueName(catalogQueue),
+                ["SendEmail"] = QueueName(emailQueue)
+            }), clock, logs.CreateLogger<OrdersMessages.OutboxPublisher>(), references);
+        while (await publisher.PublishNextAsync(default))
+        {
+        }
+        Assert.That(await database.ExecuteScalarAsync<string>(
+            "SELECT status FROM order_outbox WHERE message_id = @Id", new { Id = messageId }), Is.EqualTo("PUBLISHED"), type);
+        Assert.That(await database.ExecuteScalarAsync<int>("""
+            SELECT count(*) FROM order_outbox
+            WHERE message_type = 'SendEmail' AND status <> 'PUBLISHED' AND created_at <= @Now
+            """, new { Now = clock.GetUtcNow().UtcDateTime }), Is.Zero, "Avisos operacionais devem ser publicados.");
+
+        while (true)
+        {
+            var delivered = (await emailQueue.Client.ReceiveMessageAsync(new ReceiveMessageRequest
+            {
+                QueueUrl = emailQueue.QueueUrl, MaxNumberOfMessages = 1, WaitTimeSeconds = 0
+            })).Messages?.SingleOrDefault();
+            if (delivered is null)
+                break;
+            using var body = JsonDocument.Parse(delivered.Body);
+            Assert.That(body.RootElement.GetProperty("message_type").GetString(), Is.EqualTo("SendEmail"));
+            Assert.That(body.RootElement.GetProperty("email").GetProperty("toEmail").GetString(), Is.EqualTo("cliente@example.test"));
+            await emailQueue.Client.DeleteMessageAsync(emailQueue.QueueUrl, delivered.ReceiptHandle);
+        }
     }
 
     private async Task PublishCatalogAsync(string type, SagaInboxTransport to)

@@ -1,134 +1,229 @@
 # Pagamento
 
-Serviço responsável pelas versões de orçamento, decisões do cliente, cobranças, tentativas de pagamento e registros de notificações do provedor.
+## Responsabilidade
 
-## Topologia e propriedade
+Pagamento mantém versões de orçamento, decisões do cliente, cobranças, tentativas de pagamento, notificações do provedor e confirmações financeiras em .NET 10/**DynamoDB**. Não usa PostgreSQL. OS mantém o ciclo operacional; Catálogo e Estoque fornece a reserva e seus valores; Atendimento fornece cadastro/titularidade; Pagamento decide e persiste os efeitos financeiros.
 
-[Visão geral da arquitetura](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/db2161810222b800d02b17382695a87affbfb2b2/docs/arquitetura/README.md) · [Topologia e propriedade](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/db2161810222b800d02b17382695a87affbfb2b2/docs/arquitetura/topologia.md) · [Integrações HTTP/SQS](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/db2161810222b800d02b17382695a87affbfb2b2/docs/arquitetura/integracoes.md) · [Guia de SQS local e resultados](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/db2161810222b800d02b17382695a87affbfb2b2/local/saga/README.md).
+O serviço é proprietário das [cinco tabelas e três índices](terraform/dynamodb.tf), [entrada SQS/DLQ](terraform/sqs.tf), imagem, manifestos, consumidor, outbox e worker de notificações. Infraestrutura mantém cluster, namespace, Pod Identity, ingresso e referências de permissões. A aplicação não consulta bancos dos outros serviços.
 
-Este repositório mantém o workload de `pagamento`, cinco tabelas DynamoDB, índices `ChargesByOrder`, `OutboxWork` e `NotificationWork`, entrada SQS e DLQ. Não usa PostgreSQL. Infraestrutura mantém cluster, namespace, Pod Identity, referências de permissões e ingresso; o serviço opera sua imagem, dados e consumidores.
+## Arquitetura e integrações
 
-## Participação na Saga
+[Visão geral](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/89ac6be7aa8e2ab5b0879ac2eb2869c9be5e7532/docs/arquitetura/README.md) · [Topologia e proprietários](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/89ac6be7aa8e2ab5b0879ac2eb2869c9be5e7532/docs/arquitetura/topologia.md) · [Integrações HTTP/SQS](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/89ac6be7aa8e2ab5b0879ac2eb2869c9be5e7532/docs/arquitetura/integracoes.md)
 
-Pagamento emite a versão a partir da reserva bloqueada e publica a emissão e a decisão do cliente. A cobrança começa após `ReservationCompleted`. O crédito verificado gera `PaymentConfirmed`, e o encerramento de uma emissão inviável gera `CompensateQuote`.
-
-[Coreografia e diagramas](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/db2161810222b800d02b17382695a87affbfb2b2/docs/arquitetura/saga.md) · [Contratos SQS](contracts/sqs/README.md) · [Perfil local da Saga](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/db2161810222b800d02b17382695a87affbfb2b2/local/saga/README.md)
-
-## Regras do orçamento
-
-O orçamento parte da reserva bloqueada de Catálogo e Estoque para a OS e operação informadas. A proposta congela as descrições, quantidades e valores da reserva em reais (BRL).
-
-| Regra do legado | Aplicação em Pagamento |
+| Integração | Contrato e autorização |
 | --- | --- |
-| `Order.CalculateBudget` soma os subtotais de serviços e materiais. | Serviços usam horas × preço por hora. Materiais usam o preço de referência. Cada preço unitário é arredondado para duas casas antes de multiplicar pela quantidade. |
-| `OrdersService.ApproveBudget` verifica cadastro ativo e titularidade. | O caso de uso valida ambos antes de decidir a versão vigente por meio de `IOrderCustomerAccess`. |
-| `Order.ApproveService` só decide enquanto aguarda aprovação. | Cada versão admite uma decisão. Aprovar, recusar e pedir alterações têm efeitos distintos. Uma nova versão requer a revisão da proposta anterior, quando ela já foi emitida. |
+| Cliente → decisão/consulta financeira | JWT `Customer`, UUID do titular e cadastro ativo; decisões somente na versão vigente. |
+| Compositor → consulta financeira | ServiceAccount `compositor`, audiência `mecanica:pagamento`, TokenReview. A resposta não inclui instruções de pagamento do cliente. |
+| Pagamento → OS/Atendimento | Titularidade/estado por HTTP interno e cadastro por `/Customers`; token de ServiceAccount específico do receptor, lido a cada chamada. |
+| Pagamento → Catálogo e Estoque | `GET /internal/reservations/{order_id}`, HTTPS interno, audiência `mecanica:catalogo-estoque`; reserva bloqueada com a operação da mensagem. |
+| Pagamento ↔ Mercado Pago | Adaptador Orders de QR dinâmico, consulta/cancelamento/devolução; notificação assinada em `/webhooks/mercado-pago`. |
 
-O reenvio de uma emissão com a mesma versão e o mesmo bloqueio recupera a proposta gravada. Repetir a mesma decisão na versão vigente recupera o resultado original.
+As [chamadas internas](src/GerenciamentoMecanicaPagamento/Infrastructure/OrderCustomerHttpAccess.cs) exigem URL base HTTPS e arquivo absoluto de token. `InternalTls__CaFile` fornece a CA interna, com validação do hostname. OS/Atendimento e a leitura da reserva têm timeout de dois segundos. O JWT do usuário não substitui ServiceAccount. A API valida o JWT e a correspondência dos cabeçalhos de identidade quando enviados pelo Gateway.
 
-## Integrações
+### Orçamento, cobrança e pagamento
 
-- `IReservationReader` lê os itens da reserva.
-- `IQuoteStore` usa DynamoDB para consultar a última versão ou uma versão específica e gravar a versão ou a decisão junto com o respectivo evento.
-- `IPaymentProvider` define criação e consulta de cobranças. O ID local da cobrança serve de referência externa e chave de idempotência na criação.
+O orçamento congela descrições, quantidades e valores da reserva em **BRL**. Serviços usam horas × preço por hora; materiais usam o preço de referência. Cada preço unitário é arredondado para duas casas antes da multiplicação pela quantidade. Reemitir a mesma versão/bloqueio recupera a proposta persistida; repetir a mesma decisão vigente recupera o resultado original. Uma nova versão exige a revisão da anterior quando já emitida.
 
-O adaptador do Mercado Pago segue na REQ-04.
+O ID local da cobrança é referência externa/chave de idempotência na criação da order do provedor. O ponteiro da OS distingue cobrança inicial e vigente. Uma quitação válida registra o pagamento, marca a cobrança vigente como paga e grava `PaymentConfirmed` na mesma transação. Crédito de cobrança substituída ou tentativa adicional segue `REVIEW_REQUIRED`. A devolução manual só admite excedente e quitação original pertencentes a orders distintas do provedor; não substitui a confirmação da quitação original.
 
-## Processamento das notificações
+### Dados e índices
 
-O índice esparso `NotificationWork` lista os avisos prontos ou com tentativa expirada. Cada ciclo permite até cinco tentativas. Falhas recuperáveis são reagendadas em 1, 2, 4 e 8 segundos. Para retomar um registro `FAILED`, execute `--resume-notification <event_key>` com a configuração de DynamoDB do ambiente. O comando reagenda o próprio registro e preserva o número total de tentativas.
+Os nomes AWS seguem `mecanica-<hom|prd>-pagamento-<sufixo>`. O [Terraform](terraform/dynamodb.tf) provisiona capacidade sob demanda e os índices; `terraform -chdir=terraform output -json dynamodb_environment` fornece as referências do ambiente.
 
-Defina `Notifications__Enabled=true` quando o adaptador `IPaymentProvider` estiver registrado. O worker usa também `Orders__BaseUrl` e `Orders__ServiceAccountTokenFile` para consultar a versão aprovada e o estado da OS.
+| Tabela / chave | Dados e índice |
+| --- | --- |
+| `quotes`: `order_id` + `version` numérica | Propostas e decisões. Versão zero é guarda interna e não aparece nas consultas de orçamento. |
+| `charges`: `charge_id` | Cobranças e vínculo com o provedor. `ChargesByOrder`: `order_id` + `created_at` UTC ISO 8601 uniforme. |
+| `order-charge-state`: `order_id` | Ponteiros da cobrança inicial/vigente. |
+| `payments`: `charge_id` + `provider_payment_id` | Tentativas, quitação e revisão de crédito. |
+| `integration-events`: `event_key` | Notificações, recibos de inbox e outbox. Índices esparsos `OutboxWork` e `NotificationWork` organizam aquisições e retomadas. |
 
-## Armazenamento DynamoDB
+Emissão/decisão, recibo de consumo e mensagens correspondentes são gravados por transações locais DynamoDB. Registros `OUTBOX` usam chaves `outbox#quote#...`, separadas das notificações do provedor. A primeira notificação por `event_key` é preservada por escrita condicional. Tokens/prazos de aquisição controlam concorrência, expiração e conclusão das tentativas; notificações com efeitos financeiros são concluídas na mesma transação desses efeitos.
 
-O Terraform em `terraform/` define cinco tabelas por ambiente. O índice `ChargesByOrder` lista o histórico de cobranças por `order_id` e `created_at`. Grave `created_at` em UTC ISO 8601, com formato e precisão uniformes, para preservar a ordem cronológica. A cobrança vigente vem de `OrderChargeState` pela chave `order_id`.
+### Participação na Saga
 
-Cada ambiente usa seu backend. Depois do provisionamento, `terraform -chdir=terraform output -json dynamodb_environment` fornece os nomes das tabelas, do índice e da região para a configuração do workload. No EKS, o workload usa a ServiceAccount `pagamento` no namespace `pagamento` com a associação de Pod Identity da Infraestrutura.
+| Mensagem consumida | Efeito e confirmação |
+| --- | --- |
+| `GenerateQuote` de OS | Exige reserva `LOCKED` da OS/bloqueio informados; persiste versão, recibo e `QuoteIssued` para OS. Reentrega recupera emissão sem reler a reserva. |
+| `ReservationCompleted` de Catálogo e Estoque | Inicia a cobrança depois do consumo confirmado dos materiais, na versão aprovada. |
 
-O armazenamento de orçamentos usa as configurações `DynamoDb__Region`, `DynamoDb__QuotesTable` e `DynamoDb__IntegrationEventsTable`. As versões usam `order_id` e `version` numérica. Um registro interno na versão zero controla qual versão pode receber decisões e fica fora das consultas de orçamento.
+Pagamento publica `QuoteApproved` para OS; `QuoteRejected` e `QuoteChangesRequested` para Catálogo e Estoque; `CompensateQuote` para fechar emissão inviável e solicitar a recuperação da reserva; `PaymentConfirmed` para OS após conciliação do crédito. OS espera as confirmações dos proprietários para avançar. O fim técnico do reparo, isoladamente, não autoriza cobrança; um webhook recebido, isoladamente, não confirma pagamento.
 
-A emissão e a decisão gravam suas mensagens pendentes na mesma transação do orçamento. Essas mensagens usam chaves `outbox#quote#...` e `record_type: OUTBOX` em `IntegrationEvents`, separadas das chaves de notificações do provedor. O `message_id` persistido é o que deve ser enviado nas publicações e retentativas.
+A coreografia mantém decisões junto aos dados de cada proprietário. O publicador e os consumidores tratam reentregas por IDs/referências e estado, sem coordenador central escrevendo dados de outros serviços. [Sucesso, revisão, recusa e compensação](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/89ac6be7aa8e2ab5b0879ac2eb2869c9be5e7532/docs/arquitetura/saga.md) · [Schemas/exemplos v1](contracts/sqs/README.md).
 
-`IPaymentLedger` usa `DynamoDb__ChargesTable`, `DynamoDb__OrderChargeStateTable`, `DynamoDb__PaymentsTable` e `DynamoDb__ChargesByOrderIndex` para cobrança e tentativas. O ponteiro da OS guarda a cobrança inicial para reentregas de `ReservationCompleted` e a cobrança vigente para substituição e quitação. O índice atende à consulta de histórico.
+### Provedor e processamento de notificações
 
-## Imagem e Kubernetes
+O [adaptador Mercado Pago](src/GerenciamentoMecanicaPagamento/Infrastructure/MercadoPagoOrdersClient.cs) já está implementado. Fora de `Bdd`, usa `https://api.mercadopago.com/`, timeout de dez segundos, sem redirecionamentos/cookies e com cabeçalhos redigidos dos logs. `MercadoPago__AccessTokenSecretId` e `MercadoPago__ExternalPosId` são configurados em conjunto; o segredo do webhook vem de `MercadoPago__WebhookSecretId`. Os valores dos Secrets são lidos por Pod Identity, sem colocar tokens/chaves no README, ConfigMap ou diagnóstico HTTP.
 
-~~~bash
+A assinatura HMAC normaliza somente o ID do manifesto para minúsculas; a URL e o corpo preservam o identificador original da order. A notificação é validada/registrada e o worker consulta o provedor para conciliar referências, valor, moeda e quitação. `Notifications__Enabled=true` requer provedor e acesso autorizado ao estado da OS. `NotificationWork` admite cinco tentativas por ciclo, com espera de 1, 2, 4 e 8 segundos; a retomada preserva o registro e o total de tentativas.
+
+## Como executar localmente
+
+Pré-requisitos: SDK .NET 10, Docker Linux iniciado (`docker info` deve responder), Python 3, AWS CLI v2 e OpenSSL no PATH. No Windows, o ensaio também localiza o OpenSSL do Git em `C:/Program Files/Git/usr/bin/openssl.exe`. Os comandos abaixo são PowerShell na raiz de Pagamento. O ensaio não usa credenciais da conta AWS nem o provedor real.
+
+### Inicializar e conferir uma consulta financeira
+
+```powershell
+dotnet restore GerenciamentoMecanicaPagamento.slnx
+dotnet build GerenciamentoMecanicaPagamento.slnx -c Release
+python local/verify.py
+if ($LASTEXITCODE -ne 0) { throw 'Falha no ensaio local de Pagamento.' }
+```
+
+O [ensaio local](local/verify.py) cria DynamoDB Local **3.3.2** descartável, cinco tabelas/três índices e uma proposta `AWAITING_DECISION`, versão 1, R$ 20,00/BRL. Sobe o host real de Pagamento em HTTP loopback/porta dinâmica e referências HTTPS simuladas de OS/Atendimento, com CA temporária e validação TLS. O cadastro ativo/titularidade são fixtures; não certificam TokenReview ou serviços reais. Não emite cobrança nem avança Saga.
+
+Resultado esperado: código de saída zero, probes startup/live/ready **200/Healthy**, consulta financeira com Customer **200**, orçamento versão 1/total 20/BRL e mesma consulta sem Bearer **401**. O script encerra host/referências/container e remove CA, chave privada e tokens temporários ao terminar, preservando `artifacts/local-payment/verification.json` e `host.log` fora do Git.
+
+Para consultar manualmente, use `python local/verify.py --serve`. Em outro terminal, na raiz do repositório:
+
+```powershell
+$paymentDemo = Get-Content -Raw artifacts/local-payment/verification.json | ConvertFrom-Json
+$paymentToken = Get-Content -Raw $paymentDemo.customer_token_file
+$paymentHeaders = @{ Authorization="Bearer $paymentToken" }
+Invoke-RestMethod "$($paymentDemo.base_url)/Orders/22222222-2222-4222-8222-222222222222/payment-details" -Headers $paymentHeaders
+```
+
+O token é sintético, fica somente no diretório temporário do ensaio e vale para o host local. `Ctrl+C` no terminal do ensaio encerra os recursos próprios. O endereço e o arquivo do token deixam de ser utilizáveis depois da limpeza. O orçamento foi inserido como fixture de leitura; para emitir/decidir/cobrar pela coreografia, execute as suítes abaixo.
+
+| Configuração usada pelo host do ensaio | Valor/finalidade |
+| --- | --- |
+| `AWS_ENDPOINT_URL_DYNAMODB` | Endpoint HTTP **127.0.0.1/porta dinâmica** do container; lido pelo SDK AWS. |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Valores fictícios `local`; não são credenciais da conta do projeto. |
+| `DynamoDb__Region` | `us-east-1`. |
+| `DynamoDb__QuotesTable`, `ChargesTable`, `OrderChargeStateTable`, `PaymentsTable`, `IntegrationEventsTable` | Nomes `mecanica-local-pagamento-*` das cinco tabelas criadas. Cada opção usa o prefixo `DynamoDb__`. |
+| `DynamoDb__ChargesByOrderIndex` | `ChargesByOrder`; o schema inclui também `OutboxWork`/`NotificationWork`. |
+| `Jwt__Issuer`, `Jwt__Audience`, `Jwt__Key` | Issuer/audience `payment-local` e chave sintética do script, exclusivos do ensaio. |
+| `Orders__BaseUrl`, `Attendance__BaseUrl`, respectivos `ServiceAccountTokenFile` | HTTPS loopback e arquivo de token sintético aceito pelas referências simuladas. |
+| `InternalTls__CaFile` | CA temporária; mantém validação da cadeia e hostname. |
+| `Inbox__Enabled`, `Outbox__Enabled`, `Notifications__Enabled` | `false`; os workers não participam da consulta de leitura. |
+
+O script remove referências AWS/runtime/provedor herdadas **no ambiente do subprocesso**, antes de fornecer a configuração local. Em EKS, não use essas credenciais/endpoint/chave; o ConfigMap fornece referências e Pod Identity fornece o acesso. `Runtime__JwtSecretId` é lido na inicialização e deve apontar para o Secret JSON com `key`.
+
+### Testar o provedor sem acesso ao Mercado Pago
+
+O perfil `BddMercadoPago=true` compila o teste WireMock e reutiliza o simulador de Infraestrutura. Ele usa token/chave sintéticos e Secrets Manager simulado, cria a cobrança no adaptador real, confirma a order, recebe webhook assinado e verifica conciliação/`PaymentConfirmed`. Repositórios Infraestrutura e Pagamento devem estar lado a lado:
+
+```powershell
+dotnet test tests/GerenciamentoMecanicaPagamento.Tests -c Release -p:BddMercadoPago=true --filter 'FullyQualifiedName~MercadoPagoWireMockTests' --logger trx --results-directory artifacts/test-results/provider
+```
+
+O filtro acima verifica só o provedor; a coleta completa está na seção de testes. `ASPNETCORE_ENVIRONMENT=Bdd` permite `MercadoPago__OrdersBaseUrl` para o WireMock; fora desse ambiente a URL é fixa no provedor. Em host Bdd avulso, as referências `AccessTokenSecretId`/`WebhookSecretId` ainda precisam de um mecanismo de Secrets de teste: IDs fictícios sozinhos não substituem Secrets Manager. O teste configura essa dependência em memória. [Guia BDD central](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/89ac6be7aa8e2ab5b0879ac2eb2869c9be5e7532/tests/bdd/README.md).
+
+### SQS local, URLs e credenciais
+
+Na raiz de **Infraestrutura**, com Docker iniciado:
+
+```powershell
+python local/saga/sqs.py up --include-email --smoke
+```
+
+Na raiz de **Pagamento**:
+
+```powershell
+$env:SAGA_SQS_TEST_MANIFEST = (Resolve-Path ../GerenciamentoMecanicaInfraestrutura/.aws-emulator/saga/endpoints.json).Path
+$sagaPayment = Get-Content -Raw $env:SAGA_SQS_TEST_MANIFEST | ConvertFrom-Json
+$sagaPayment.endpoint
+$sagaPayment.queues.pagamento.queue_url
+$sagaPayment.routes.QuoteIssued
+$sagaPayment.routes.QuoteRejected
+$sagaPayment.routes.PaymentConfirmed
+```
+
+[Guia central da Saga](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/89ac6be7aa8e2ab5b0879ac2eb2869c9be5e7532/local/saga/README.md): endpoint `https://127.0.0.1:9297`, região `us-east-1`, conta `000000000000`. O manifesto contém URLs/ARNs, `credentials_file`, `config_file` e `ca_bundle` da instância. [SagaInboxTransport](tests/GerenciamentoMecanicaPagamento.Tests/SagaInboxTransport.cs) e [testes da outbox](tests/GerenciamentoMecanicaPagamento.Tests/DynamoDbOutboxTests.cs) carregam as credenciais/CA nos clientes locais, mantendo TLS e validando host/conta.
+
+`SAGA_SQS_TEST_MANIFEST` é configuração das **suítes**. O host não carrega endpoint/CA desse manifesto automaticamente. O percurso suportado deste guia usa os componentes de produção pelas suítes, com persistência real local; um host avulso ligado ao emulador não foi validado. Os workers em AWS usam `Inbox__Enabled/Region/QueueName`, `Outbox__Enabled/Region` e `Outbox__QueueNames__OS`/`Outbox__QueueNames__CATALOG_STOCK`; Inbox/Outbox devem ter a mesma região.
+
+A fila de Pagamento/DLQ tem cinco recebimentos, visibilidade de 60 segundos e retenção de quatro/14 dias. O consumidor confirma após transação/repetição/etapa superada; dependências pendentes ou mensagens inválidas seguem visibilidade/redrive. Não execute suítes concorrentes nas mesmas filas. Ao terminar, use `python local/saga/sqs.py down` na raiz de Infraestrutura e remova `SAGA_SQS_TEST_MANIFEST` da sessão. Recriar o perfil troca credenciais/CA e descarta as filas.
+
+## Contratos da API
+
+| Operação | Regra e contrato |
+| --- | --- |
+| `PATCH /Orders/{order_id}/quotes/{quote_version}/decision` | Customer titular ativo; `approved: true/false`; decisão vigente/idempotente. [OpenAPI versionado](contracts/http/v1/quote-decisions.openapi.yaml). |
+| `POST .../request-changes` | Solicita revisão, com comentário opcional; o mesmo contrato de decisões. |
+| `GET /Orders/{order_id}/payment-details` | Customer titular ativo ou Compositor; orçamento, cobrança vigente, pagamento confirmado. `Cache-Control: no-store`; instruções QR só para Customer e cobrança pendente não expirada. [Contrato](contracts/http/v1/payment-details.openapi.yaml). |
+| `POST /webhooks/mercado-pago` | Sem JWT de usuário, com assinatura HMAC obrigatória; valida e registra notificação para processamento. [Contrato](contracts/http/v1/mercado-pago-webhook.openapi.yaml). |
+
+A consulta retorna 404 para OS ausente/de outro titular, 403 para cadastro inativo e 503 quando dependência/dados financeiros não podem ser verificados. Perfil Mechanic não substitui Customer/Compositor. A resposta financeira não expõe tokens do provedor, campos de revisão interna ou instruções QR ao Compositor.
+
+[Contratos SQS](contracts/sqs/README.md) mantêm schemas/exemplos por `message_type`/`schema_version`. O [gerador público](src/GerenciamentoMecanicaPagamento/PublicOpenApi.cs) produz OpenAPI 3.0 a partir do código, excluindo saúde/interno e declarando Bearer nas operações protegidas. Com o host encerrado e as configurações locais necessárias disponíveis:
+
+```powershell
+$env:DynamoDb__Region = 'us-east-1'
+$paymentOpenApi = Join-Path (Get-Location) 'artifacts/openapi/pagamento'
+dotnet build src/GerenciamentoMecanicaPagamento/GerenciamentoMecanicaPagamento.csproj -c Release -p:OpenApiGenerateDocuments=true "-p:OpenApiDocumentsDirectory=$paymentOpenApi"
+```
+
+Saída: `openapi.json`. A release deve preservar o contrato da revisão testada. O host não publica uma UI Swagger por padrão. Postman central e Swagger estático da release dependem das REQ-11-09/REQ-11-10; os vínculos definitivos serão adicionados quando publicados.
+
+## Build e deploy
+
+[Dockerfile](Dockerfile) · [Deployment](deploy/kubernetes/base/deployment.yaml) · [Services/ServiceAccount/configuração](deploy/kubernetes/base) · [Hom](deploy/kubernetes/overlays/hom) · [Prd](deploy/kubernetes/overlays/prd)
+
+```powershell
+dotnet build GerenciamentoMecanicaPagamento.slnx -c Release
 docker build -t mecanica/pagamento:local .
 kubectl kustomize deploy/kubernetes/overlays/hom
 kubectl kustomize deploy/kubernetes/overlays/prd
-~~~
-
-O deploy aplica o digest de `mecanica/pagamento`. A API HTTP, o consumidor SQS e o publicador da outbox executam no mesmo processo. O ConfigMap fornece os nomes das tabelas, das filas e do Secret de JWT. Em Hom, configura também os Secrets do Mercado Pago, o identificador do caixa e o worker de notificações. O processo usa Pod Identity para ler os Secrets. Prd segue sem a integração do Mercado Pago até receber seu próprio caixa e Secrets.
-
-`/health/startup` confirma a inicialização. `/health/live` verifica o processo. `/health/ready` verifica se as cinco tabelas e os índices `ChargesByOrder`, `OutboxWork` e `NotificationWork` estão ativos, com chamadas de leitura ao DynamoDB.
-
-Uma quitação válida registra a tentativa, marca a cobrança vigente como paga e grava `PaymentConfirmed` em `IntegrationEvents` na mesma transação. O crédito de uma cobrança substituída ou uma tentativa adicional fica em `REVIEW_REQUIRED`. A devolução manual guarda uma operação por cobrança e só é admitida quando o crédito excedente e a quitação original pertencem a orders distintas do provedor.
-
-`IntegrationEvents` também registra os avisos do provedor por `event_key`. Uma gravação condicional preserva o primeiro recebimento. O token e o prazo da tentativa controlam a aquisição, a conclusão e a retomada. Quando um aviso altera cobrança ou tentativa, o serviço grava a conclusão ou a falha do aviso na mesma transação dos efeitos financeiros.
-
-## Publicador da outbox
-
-`IntegrationEvents` usa o índice esparso `OutboxWork`. A posição ordena os registros pendentes pelo instante da próxima tentativa ou de expiração da tentativa ativa. Em `FAILED`, a posição é o `message_id` usado na retomada. Cada tentativa adquire o registro por uma atualização condicional na tabela.
-
-Com o índice provisionado e ativo, habilite o publicador com `Outbox__Enabled=true` e configure `Outbox__Region`, `Outbox__QueueNames__OS` e `Outbox__QueueNames__CATALOG_STOCK` com a região e os nomes dos destinos. Os nomes vêm do mapa de roteamento da Infraestrutura. O workload usa as credenciais AWS de execução.
-
-Após confirmação do SQS, o registro fica em `PUBLISHED`. As cinco tentativas usam o mesmo `message_id`, com intervalos de um, dois, quatro e oito segundos após falhas. Para reagendar um registro em `FAILED`, use o comando abaixo com as configurações DynamoDB do ambiente.
-
-~~~bash
-dotnet run --project src/GerenciamentoMecanicaPagamento --no-launch-profile -- --resume-outbox <message-id>
-~~~
-
-Os testes do publicador usam o DynamoDB Local. Para exercitar também o envio ao SQS, defina `SAGA_SQS_TEST_MANIFEST` com o caminho do `endpoints.json` gerado pelo perfil Docker da Saga em Infraestrutura.
-
-### Verificação integrada da Saga
-
-Com os repositórios de OS, Catálogo e Estoque, Pagamento e Infraestrutura na mesma pasta, inicie o perfil local de SQS em Infraestrutura com `python local/saga/sqs.py up`. Em Pagamento, aponte `SAGA_SQS_TEST_MANIFEST` para o `endpoints.json` desse perfil e execute:
-
-```sh
-dotnet test tests/GerenciamentoMecanicaPagamento.Tests -p:SagaIntegration=true --filter TestCategory=SagaIntegration
 ```
 
-A suíte usa PostgreSQL descartável com databases de teste separados e DynamoDB Local. Ela aciona as operações dos serviços, publica pelas outboxes e controla o consumo do SQS por etapa. Atendimento e o provedor financeiro são simulados. Os testes da fronteira HTTP com Catálogo e Estoque são executados nas suítes de cada serviço.
+| Workflow | Finalidade |
+| --- | --- |
+| [CI](.github/workflows/ci.yml) | Build/testes/cobertura/SQS, quality gate, OpenAPI, imagem e overlays pelo workflow comum fixado em SHA. |
+| [Deploy](.github/workflows/deploy.yml) | Imagem `mecanica/pagamento` por digest, namespace/Deployment/container `pagamento`, configuração e rollout; evidência `service-deploy.json`. |
+| [Destroy](.github/workflows/destroy.yml) | Manual, fases `workload` e `resources`; [ordem e recursos próprios](deploy/DESTROY.md). |
 
-## Build e execução local
+`develop → hom`, `main → prd`; deploy manual ou push quando `DEPLOY_AUTO_HOM`/`DEPLOY_AUTO_PRD` está habilitada. A revisão deve estar integrada/testada e suas dependências prontas. A fase workload não cria automaticamente tabelas/filas: o proprietário deve provisionar o Terraform com backend/tfvars do ambiente antes do consumo. Não há inicialização SQL de Pagamento.
 
-Com o SDK .NET 10, execute na raiz do repositório.
+A API, consumidor, outbox e notificações executam no mesmo processo. `/health/startup` e `/health/live` verificam processo; `/health/ready` descreve as cinco tabelas e verifica `ChargesByOrder`, `OutboxWork` e `NotificationWork` ativos. O workload usa ServiceAccount `pagamento`/Pod Identity, HTTPS interno 8443 e ingresso público NLB 8084 → NodePort 30084 → Pod HTTP 8080.
 
-```bash
-dotnet build GerenciamentoMecanicaPagamento.slnx -c Release
-dotnet test GerenciamentoMecanicaPagamento.slnx -c Release
-dotnet run --project src/GerenciamentoMecanicaPagamento --no-launch-profile -- --urls http://127.0.0.1:8080
+Hom configura referências de Secrets/caixa e habilita notificações do Mercado Pago. Prd não habilita essa integração até receber seu próprio caixa e Secrets. O descarte remove workload antes dos dados próprios, após ausência dos consumidores; preserva o namespace da base.
+
+## Testes e evidências
+
+Docker Linux é obrigatório para persistência. As fixtures criam DynamoDB Local 3.3.2; o perfil `SagaIntegration=true` acrescenta PostgreSQL 16.15 e projetos/SQLs de OS/Catálogo e Estoque lado a lado. Atendimento e o provedor da Saga integrada são simulados. O perfil WireMock exercita o adaptador real contra provedor/Secrets simulados. Não há pagamento externo nesta rodada.
+
+Com o perfil SQS novo e o manifesto preparado, execute a solução completa **sem filtro**:
+
+```powershell
+dotnet test GerenciamentoMecanicaPagamento.slnx -c Release -p:SagaIntegration=true -p:BddMercadoPago=true --logger trx --results-directory artifacts/test-results/full
 ```
 
-O host responde em `GET /health/live`. Para rodar a suíte completa, mantenha o Docker disponível. Os testes de persistência sobem um container descartável do DynamoDB Local e verificam as consultas, a revisão, as transações e as decisões concorrentes.
+Os perfis são condicionais no [projeto de testes](tests/GerenciamentoMecanicaPagamento.Tests/GerenciamentoMecanicaPagamento.Tests.csproj); sem as propriedades, esses casos não são compilados. `--include-email` é necessário para os avisos operacionais de OS na Saga integrada. Suíte verde com SQS ignorado ou perfis omitidos não comprova a execução acima. SMTP/handler de Email e cenários BDD pelo Gateway em Hom têm aceites próprios.
 
 ### Cobertura de linhas
 
-Com o `dotnet-coverage` disponível e as dependências locais dos testes acima em execução, rode na raiz:
+O mínimo é **80% das linhas de produção de Pagamento**. [coverage.config.xml](coverage.config.xml) mede `GerenciamentoMecanicaPagamento.dll`, excluindo testes/dependências e código marcado como gerado. Com `dotnet-coverage` disponível:
 
-```sh
-dotnet build GerenciamentoMecanicaPagamento.slnx -c Release
-dotnet-coverage collect "dotnet test GerenciamentoMecanicaPagamento.slnx -c Release --no-build --no-restore" --settings coverage.config.xml --output artifacts/coverage/Pagamento.cobertura.xml --output-format cobertura
+```powershell
+dotnet build GerenciamentoMecanicaPagamento.slnx -c Release -p:SagaIntegration=true -p:BddMercadoPago=true
+dotnet-coverage collect 'dotnet test GerenciamentoMecanicaPagamento.slnx -c Release -p:SagaIntegration=true -p:BddMercadoPago=true --no-build --no-restore --logger trx --results-directory artifacts/test-results/full' --settings coverage.config.xml --output artifacts/coverage/Pagamento.cobertura.xml --output-format cobertura
 ```
 
-O relatório Cobertura conta as linhas executáveis e cobertas do assembly `GerenciamentoMecanicaPagamento`.
-O filtro exclui assemblies de teste e dependências externas. O código marcado como gerado também fica fora da medição.
+O relatório informa linhas executáveis/cobertas, percentual e assembly. Uma coleta falha/parcial ou testes ignorados não atendem ao aceite; preserve TRX, relatório, comando e revisões dos serviços/Infraestrutura na entrega.
 
-Para incluir os testes do SQS na coleta, defina `SAGA_SQS_TEST_MANIFEST` conforme a seção [Publicador da outbox](#publicador-da-outbox).
+### Retomadas operacionais
 
-## Consumidor SQS
+O publicador usa `OutboxWork`, aquisição condicional, cinco tentativas e intervalos de 1, 2, 4 e 8 segundos, preservando `message_id`; a confirmação deixa `PUBLISHED`, esgotamento deixa `FAILED`. Com a configuração DynamoDB do ambiente, os comandos de retomada atuam no registro original:
 
-Ative o consumidor com `Inbox__Enabled=true`, `Inbox__Region` e `Inbox__QueueName`, usando o nome da fila de entrada deste serviço. Quando os dois processos estiverem ativos, configure a mesma região para `Inbox` e `Outbox`.
+```powershell
+dotnet run --project src/GerenciamentoMecanicaPagamento --no-launch-profile -- --resume-outbox 'UUID-DA-MENSAGEM'
+dotnet run --project src/GerenciamentoMecanicaPagamento --no-launch-profile -- --resume-notification 'EVENT_KEY-FAILED'
+```
 
-O consumidor usa long polling e confirma a mensagem após aplicar a transação ou identificar que o evento já foi processado ou superado. Mensagens que aguardam uma etapa e mensagens inválidas seguem a visibilidade e o redrive configurados na fila. Use `SAGA_SQS_TEST_MANIFEST` para testar com o perfil local da Saga.
+Os comandos `--compensate-quote <order_id> <lock_operation_id>`, `--replace-charge <charge_id>`, `--cancel-charge <charge_id>` e `--refund-charge <charge_id>` são operações explícitas com pré-condições e retorno do provedor quando aplicável. Não são passos do ensaio local de leitura. [Recuperação, conciliação, redrive e compensação](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/89ac6be7aa8e2ab5b0879ac2eb2869c9be5e7532/operations/saga-recovery.md).
 
-Configure `CatalogStock__BaseUrl` com a URL base HTTPS de Catálogo e Estoque e `CatalogStock__ServiceAccountTokenFile` com o caminho absoluto do token projetado da ServiceAccount de Pagamento para a audiência `mecanica:catalogo-estoque`. O consumidor consulta `GET /internal/reservations/{order_id}` com timeout de dois segundos e lê o token a cada chamada.
+### Evidência local e versão entregue
 
-Ao consumir `GenerateQuote`, Pagamento exige a reserva da mesma OS em `LOCKED` com o bloqueio da mensagem. A transação de emissão grava a versão, a confirmação `QuoteIssued` na outbox e o recibo da mensagem. Reentregas recuperam a emissão registrada sem reler a reserva. Falhas de leitura ou bloqueios divergentes seguem a política de reentrega da fila.
+[Registro da REQ-11-05](docs/evidencias/req-11-05-verificacao-local.md) identifica revisões, comandos, resultados e limites efetivamente observados. Artefatos locais em `artifacts/req-11-05/` e `artifacts/local-payment/`, ignorados pelo Git.
 
+| Evidência da entrega | Estado |
+| --- | --- |
+| Release/tag/commit integrado | Pendente de publicação da versão entregue. |
+| Testes/cobertura preservados | Execução local identificada no registro; falta preservar os relatórios vinculados à release entregue. |
+| OpenAPI da release | Geração local conferida; falta preservar o artefato da revisão publicada. |
+| Deploy Hom | Pendente SHA integrado/testado, digest, ambiente, execução/tentativa e rollout da entrega. |
+| BDD pelo Gateway / identidade AWS | Cenários de Hom continuam pendentes do ambiente provisionado; mocks locais não os aprovam. |
+| Postman/Swagger | Pendentes das REQ-11-09/REQ-11-10. |
 
-## Descarte
-
-O fluxo manual de remoção de workloads e recursos próprios está descrito em [Descarte do ambiente](deploy/DESTROY.md).
+[Modelo/checklist comuns](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/89ac6be7aa8e2ab5b0879ac2eb2869c9be5e7532/docs/documentacao/README.md). Links de Infraestrutura fixam o commit local conferido e dependem de sua publicação. A tarefa permanece em revisão enquanto faltarem os aceites da versão entregue.
