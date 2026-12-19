@@ -29,3 +29,6 @@ configMapGenerator:
       - Inbox__Region=us-east-1
       - Outbox__Enabled=true
       - Outbox__Region=us-east-1
+      - Telemetry__Enabled=true
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector.observability.svc.cluster.local:4318
+      - OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf

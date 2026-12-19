@@ -1,3 +1,4 @@
+using GerenciamentoMecanica.Observability;
 using GerenciamentoMecanica.OpenApi;
 using GerenciamentoMecanicaPagamento.Infrastructure;
 using GerenciamentoMecanicaPagamento.Infrastructure.Authentication;
@@ -18,6 +19,8 @@ var compensateQuote = args is ["--compensate-quote", ..];
 var commandOnly = resumeOutbox || resumeNotification || replaceCharge || cancelCharge || refundCharge || compensateQuote;
 var builder = WebApplication.CreateBuilder(commandOnly ? [] : args);
 builder.Logging.AddJsonConsole(options => options.IncludeScopes = true);
+if (!commandOnly)
+    builder.AddServiceObservability("mecanica-pagamento");
 builder.Services.AddWorkloadAuthorization();
 builder.Services.AddHealthChecks()
     .AddCheck<PaymentStorageHealthCheck>("dynamodb", tags: ["ready"], timeout: TimeSpan.FromSeconds(2));
@@ -87,9 +90,9 @@ app.UseAuthorization();
 app.MapQuoteDecisions();
 app.MapPaymentDetails();
 app.MapMercadoPagoWebhook();
-app.MapHealthChecks("/health/startup", new HealthCheckOptions { Predicate = _ => false });
-app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
-app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = check => check.Tags.Contains("ready") });
+app.MapHealthChecks("/health/startup", new HealthCheckOptions { Predicate = _ => false }).DisableHttpMetrics();
+app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false }).DisableHttpMetrics();
+app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = check => check.Tags.Contains("ready") }).DisableHttpMetrics();
 await app.RunAsync();
 
 string GetDynamoSetting(string name) =>

@@ -57,6 +57,13 @@ spec:
               containerPort: 8080
             - name: https
               containerPort: 8443
+          env:
+            - name: K8S_POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+            - name: K8S_CONTAINER_NAME
+              value: pagamento
           envFrom:
             - configMapRef:
                 name: pagamento-runtime

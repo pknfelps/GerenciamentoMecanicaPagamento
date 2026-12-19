@@ -233,3 +233,9 @@ Os comandos `--compensate-quote <order_id> <lock_operation_id>`, `--replace-char
 | Postman/Swagger | Pendentes das REQ-11-09/REQ-11-10. |
 
 [Modelo/checklist comuns](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/89ac6be7aa8e2ab5b0879ac2eb2869c9be5e7532/docs/documentacao/README.md). Links de Infraestrutura fixam o commit local conferido e dependem de sua publicação. A tarefa permanece em revisão enquanto faltarem os aceites da versão entregue.
+
+## Instrumentação dos fluxos HTTP
+
+Verificação local atual da REQ-10-02: **290 testes completos aprovados, zero falhos/ignorados; 85,68% de cobertura**.
+
+O [guia de observabilidade](docs/observabilidade.md) descreve identidade, configuração OTLP, propagação W3C, sanitização, testes completos e o aceite integrado da próxima subida de Hom. [Evidência da REQ-10-02](docs/evidencias/req-10-02.md).

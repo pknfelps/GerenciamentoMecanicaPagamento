@@ -1,0 +1,43 @@
+{
+  "kind": "illustrative_reference_examples_not_raw_capture",
+  "origin": "Formato baseado na implementacao e nos campos conferidos pelo teste HTTP aprovado; nao sao payloads brutos decodificados.",
+  "traces": {
+    "resource": {
+      "service.name": "mecanica-pagamento",
+      "deployment.environment.name": "hom",
+      "k8s.pod.uid": "33333333-3333-4333-8333-333333333333"
+    },
+    "http.request.method": "GET",
+    "http.route": "/telemetry/{id}",
+    "client_span_name": "HTTP GET",
+    "raw_url_query_body_headers_sql": "omitted"
+  },
+  "metrics": {
+    "resource": {
+      "service.name": "mecanica-pagamento",
+      "deployment.environment.name": "hom",
+      "k8s.pod.uid": "33333333-3333-4333-8333-333333333333"
+    },
+    "http_dimension_allowlist": [
+      "http.request.method",
+      "http.route",
+      "http.response.status_code",
+      "network.protocol.version",
+      "error.type"
+    ],
+    "temporality": "delta",
+    "export_interval_ms": 30000,
+    "exemplars": "disabled"
+  },
+  "logs": {
+    "resource": {
+      "service.name": "mecanica-pagamento",
+      "deployment.environment.name": "hom",
+      "k8s.pod.uid": "33333333-3333-4333-8333-333333333333"
+    },
+    "body": "Evento tecnico registrado.",
+    "exception.type": "System.InvalidOperationException",
+    "trace_id": "11111111111111111111111111111111",
+    "exception_message_stacktrace": "omitted"
+  }
+}
