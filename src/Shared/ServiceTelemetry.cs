@@ -222,10 +222,24 @@ internal sealed class SafeTraceProcessor : BaseProcessor<Activity>
         var status = activity.GetTagItem("http.response.status_code");
         var peer = activity.GetTagItem("peer.service") as string;
         var databaseOperation = activity.GetTagItem("db.operation.name") as string;
+        var outbox = activity.Source.Name == "Mecanica.Outbox" && activity.Kind == ActivityKind.Producer;
+        var messageId = activity.GetTagItem("messaging.message.id") as string;
+        var orderId = activity.GetTagItem("order_id") as string;
+        var attempt = activity.GetTagItem("messaging.operation.attempt");
         foreach (var tag in activity.TagObjects.ToArray()) activity.SetTag(tag.Key, null);
         foreach (var item in activity.Baggage.ToArray()) activity.SetBaggage(item.Key, null);
         activity.TraceStateString = null;
-        if (database)
+        if (outbox)
+        {
+            activity.DisplayName = "sqs publish";
+            activity.SetTag("messaging.system", "aws_sqs");
+            activity.SetTag("messaging.operation.name", "send");
+            if (Guid.TryParse(messageId, out var message)) activity.SetTag("messaging.message.id", message.ToString());
+            if (Guid.TryParse(orderId, out var order)) activity.SetTag("order_id", order.ToString());
+            if (attempt is int number && number > 0) activity.SetTag("messaging.operation.attempt", number);
+            if (activity.Status == ActivityStatusCode.Error) activity.SetTag("error.type", "messaging.publish.failed");
+        }
+        else if (database)
         {
             activity.SetTag("db.system.name", "postgresql");
             if (databaseOperation is "SELECT" or "INSERT" or "UPDATE" or "DELETE" or "BEGIN" or "COMMIT" or "ROLLBACK")

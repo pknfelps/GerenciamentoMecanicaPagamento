@@ -1,3 +1,4 @@
+using GerenciamentoMecanica.Observability;
 using Amazon.DynamoDBv2.Model;
 using static GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb.DynamoDbAttributes;
 
@@ -24,6 +25,7 @@ internal static class DynamoDbOutbox
                     ["event_key"] = Text(key),
                     ["message_id"] = message["message_id"],
                     ["record_type"] = Text(RecordType),
+                    ["trace_parent"] = Text(OutboxTelemetry.Capture()),
                     ["status"] = Text("PENDING"),
                     ["destination"] = Text(destination),
                     ["created_at"] = Timestamp(createdAt),

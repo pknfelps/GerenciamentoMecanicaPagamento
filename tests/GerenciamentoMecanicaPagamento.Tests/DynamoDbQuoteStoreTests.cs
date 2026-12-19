@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Amazon.DynamoDBv2.Model;
 using GerenciamentoMecanicaPagamento.Application;
 using GerenciamentoMecanicaPagamento.Domain;
@@ -161,6 +162,7 @@ public sealed class DynamoDbQuoteStoreTests : DynamoDbLocalTests
     [TestCase(true)]
     public async Task FailureToInsertTheEventRollsBackTheQuoteChange(bool deciding)
     {
+        using var creation = new Activity("quote-event").SetIdFormat(ActivityIdFormat.W3C).Start();
         var scenario = new Scenario(store);
         var issue = scenario.Issue(1);
         if (deciding)
@@ -187,10 +189,15 @@ public sealed class DynamoDbQuoteStoreTests : DynamoDbLocalTests
         else
             Assert.That(current, Is.Null);
 
+        var failedOutbox = await Client.GetItemAsync(EventsTable, key, true);
+        Assert.That(failedOutbox.Item.ContainsKey("trace_parent"), Is.False);
         await Client.DeleteItemAsync(EventsTable, key);
         await OperateAsync();
         var afterRetry = await store.FindLatestAsync(scenario.OrderId, default);
         Assert.That(afterRetry!.Status, Is.EqualTo(deciding ? QuoteStatus.Approved : QuoteStatus.AwaitingDecision));
+        var committedOutbox = await Client.GetItemAsync(EventsTable, key, true);
+        Assert.That(committedOutbox.Item["trace_parent"].S, Is.EqualTo(creation.Id));
+        Assert.That(committedOutbox.Item["message"].M.ContainsKey("trace_parent"), Is.False);
     }
 
     [Test]

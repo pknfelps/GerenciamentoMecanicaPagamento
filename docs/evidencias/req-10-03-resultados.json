@@ -1,0 +1,32 @@
+{
+  "owner": "Pagamento",
+  "verified_on": "2026-12-19",
+  "reports": [
+    {
+      "file": "felip_DESKTOP-MPSPDMS_2026-12-19_15_01_40_net10.0.trx",
+      "sha256": "9f0cea9906066d589f087766d90e69d1493e7366f075e52fd4562178d3f2b4fc",
+      "assemblies": [
+        "GerenciamentoMecanicaPagamento.Tests.dll"
+      ],
+      "total": 300,
+      "passed": 300,
+      "failed": 0,
+      "skipped": 0
+    }
+  ],
+  "coverage": {
+    "covered": 2851,
+    "valid": 3324,
+    "percent": 85.77
+  },
+  "source_hashes": {
+    "src/Shared/OutboxTelemetry.cs": "f50137d8c8551cd754be40152487102df62a06e131c5c7107cb27abf018750e1",
+    "src/Shared/ServiceTelemetry.cs": "ed9aed7aae11a37373c2a51f4447fd1a39b4f4577b096db863c0b64633077b02",
+    "tests/GerenciamentoMecanicaPagamento.Tests/OutboxTraceTests.cs": "8f56473da192a137c0772278414f8995397b7b39e2d95efaf9163ceaae870864"
+  },
+  "sqs_observed_message_types": [
+    "PaymentConfirmed",
+    "QuoteIssued",
+    "QuoteRejected"
+  ]
+}

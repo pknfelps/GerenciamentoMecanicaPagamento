@@ -1,8 +1,8 @@
-# Instrumentação OpenTelemetry — REQ-10-02
+# Instrumentação OpenTelemetry — REQ-10-02/03
 
 [README](../README.md) · [Tarefa no Notion](https://app.notion.com/p/42490f7d0db6812ba126fc27eab3587a) · [Implementação](../src/Shared/ServiceTelemetry.cs) · [Testes](../tests/Shared/ServiceTelemetryTests.cs)
 
-O adaptador interno é versionado com o proprietário do serviço, seguindo o padrão dos outros arquivos `src/Shared`. As quatro cópias têm o mesmo conteúdo; em OS o arquivo é compilado separadamente na API e no Compositor. Não há dependência binária entre os serviços para iniciar a observabilidade.
+O adaptador interno é versionado com o proprietário do serviço, seguindo o padrão dos outros arquivos `src/Shared`. A base da REQ-10-02 foi verificada nos quatro proprietários; a REQ-10-03 acrescenta a sanitização de spans de publicação nas cópias de OS, Catálogo/Estoque e Pagamento; em OS o arquivo é compilado separadamente na API e no Compositor. Não há dependência binária entre os serviços para iniciar a observabilidade.
 
 ## Identidade e configuração
 
@@ -32,7 +32,7 @@ Mantenha as demais configurações locais do serviço descritas no README. Não 
 
 HTTP de entrada e HttpClient de saída geram spans com propagação **somente traceparent W3C**. O adaptador configura tanto o propagador do SDK quanto o nativo do .NET 10; `baggage` e `tracestate` não são transportados para a dependência. Contexto inválido permite um novo trace, sem bloquear a operação. O sampler respeita a decisão do pai e descarta sondas de saúde; as rotas de health também desabilitam as métricas HTTP.
 
-Npgsql usa a fonte de Activity nativa. Não foi acrescentada uma dependência de PostgreSQL a Pagamento ou ao Compositor. As chamadas HTTP de dependência, incluindo o transporte HTTP dos SDKs quando observado pelo runtime, permanecem visíveis sem URL/credenciais. Isso não constitui instrumentação semântica completa de Invoke/DynamoDB/SQS; spans de envio/consumo e métricas específicas seguem nas tarefas seguintes da REQ-10.
+Npgsql usa a fonte de Activity nativa. Não foi acrescentada uma dependência de PostgreSQL a Pagamento ou ao Compositor. As chamadas HTTP de dependência, incluindo o transporte HTTP dos SDKs quando observado pelo runtime, permanecem visíveis sem URL/credenciais. A REQ-10-03 acrescenta spans de publicação SQS. A instrumentação de consumo pertence à REQ-10-04; isso não constitui instrumentação semântica completa de Invoke/DynamoDB.
 
 O processador remove tags arbitrárias, URL/path/query reais, headers, payloads, SQL, baggage, tracestate e metadados dos links. Mantém método normalizado, status HTTP, template de rota de servidor, dependência lógica de uma lista fechada e operação SQL reconhecida. Nomes de spans e descrições de erro são técnicos; eventos também recebem texto fixo. Não há captura de corpo de negócio nem stacktrace exportado.
 
@@ -56,6 +56,22 @@ Para aceite local, execute a solução completa com os pré-requisitos e perfis 
 
 O checkout local de [Infraestrutura](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura) contém a configuração do Collector da REQ-10-01 (commit local `6e41394`); seu vínculo à entrega dependerá da publicação da revisão correspondente. Hom estava desmontado nesta implementação. Os testes locais não comprovam alcance real entre namespaces, Pod Identity/Secret, egresso ou ingestão no New Relic.
 
-Na próxima subida, conferir SHA/digest e os cinco nomes de serviço, executar um fluxo HTTP entre proprietários e consultar a mesma trace_id no destino, com ambiente/Pod/versionamento corretos e sem dados sensíveis. A confirmação de ingestão do Collector fica na REQ-10-01 e as evidências integradas da Saga na REQ-10-11. A REQ-10-03 cuidará da persistência e propagação do contexto original nas publicações SQS; esta tarefa não altera contratos, bancos, mensagens ou regras de negócio.
+Na próxima subida, conferir SHA/digest e os cinco nomes de serviço, executar um fluxo HTTP entre proprietários e consultar a mesma trace_id no destino, com ambiente/Pod/versionamento corretos e sem dados sensíveis. A confirmação de ingestão do Collector fica na REQ-10-01 e as evidências integradas da Saga na REQ-10-11. A persistência e a publicação do contexto original nas outboxes estão descritas abaixo. O envelope JSON de negócio e suas versões continuam preservados.
 
 AuthFunction mantém sua instrumentação/sanitização e Collector da extensão, separados do EKS. EmailFunction e correlação de consumo/e-mail seguem no escopo próprio da REQ-10-04. Não se redirecionaram as Lambdas ao Collector EKS nem se modificaram seus recursos nesta tarefa.
+
+## Contexto durável e publicação SQS — REQ-10-03
+
+[Implementação](../src/Shared/OutboxTelemetry.cs) · [Evidência e resultados](evidencias/req-10-03.md) · [Tarefa](https://app.notion.com/p/42490f7d0db681559b8ee631eabb6fa9)
+
+O produtor grava `trace_parent` na mesma transação do evento da outbox. Em PostgreSQL é uma coluna obrigatória de `order_outbox`/`reservation_outbox`, com validação de formato e IDs não nulos; em DynamoDB é atributo do item OUTBOX incluído no TransactWriteItems. Não integra o payload JSON de negócio. O contexto captura somente IDs/flags W3C da atividade corrente; sem atividade W3C válida, é criado um contexto técnico novo. Baggage e tracestate não são persistidos nem enviados.
+
+Cada chamada do publicador que adquire um registro cria um span `sqs publish`, fonte `Mecanica.Outbox`, tipo Producer, quando a telemetria/amostragem o permitem. O pai explícito é o contexto original persistido, mesmo se o worker estiver executando outra atividade. O span cobre preparação, envio e atualização durável do estado: confirmação SQS e gravação bem-sucedida geram Ok; falha ou perda de lease gera Error com descrição fixa. SDK retries internos permanecem dentro dessa tentativa lógica.
+
+O SendMessage envia exatamente o atributo `traceparent`, DataType `String`, com o valor original persistido. Ele não recebe o span_id de cada tentativa: as tentativas são filhas do contexto original e têm IDs distintos. Falha, retomada de FAILED e renovação/reaquisição do lease mantêm message_id e contexto. O contador já existente reinicia após retomada; não é um identificador global de tentativa. A preparação de SendEmail pode atualizar o corpo segundo o contrato existente, preservando o metadado W3C.
+
+Os spans permitem apenas sistema/operação constantes, UUID de mensagem/OS, número positivo da tentativa e tipo técnico fixo de erro, além dos IDs nativos do trace. URL/fila, corpo, contato, headers livres, baggage e tracestate são removidos. Não se acrescentaram IDs às métricas nem dependência entre assemblies dos serviços. Atendimento não publica nessas outboxes; Compositor compila a versão de sanitização de OS, mas não recebe o adaptador de publicação.
+
+Os Init.sql atualizados seguem o provisionamento limpo já adotado pelo projeto. Não executar o schema novo sobre um banco provisionado anteriormente nem iniciar publicadores novos com itens antigos sem `trace_parent`: não foi criada migração ou backfill. A próxima subida de Hom recria os bancos/recursos vazios conforme o procedimento existente.
+
+Para repetir a verificação, iniciar Docker e preparar o perfil SQS local de Infraestrutura com `local/saga/sqs.py up --include-email --smoke`. Definir `SAGA_SQS_TEST_MANIFEST` para o manifesto gerado, executar uma solução por vez e usar os perfis completos indicados no README (incluindo SagaIntegration e BddMercadoPago em Pagamento). A variável opcional `OUTBOX_TRACE_EVIDENCE_DIRECTORY` indica onde os testes salvam as projeções técnicas efetivamente recebidas no SQS e os spans exportados em memória. Os arquivos brutos/credenciais do emulador ficam fora do Git. Consumo e EmailFunction serão correlacionados na REQ-10-04; ingestão externa e o fluxo provisionado continuam pendentes de Hom nas REQs 10-01/11.

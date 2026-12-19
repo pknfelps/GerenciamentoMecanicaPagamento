@@ -7,7 +7,7 @@ using Item = System.Collections.Generic.Dictionary<string, Amazon.DynamoDBv2.Mod
 namespace GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb;
 
 internal sealed record OutboxLease(string EventKey, Guid MessageId, Guid Token, string Destination, string Body, int Attempt,
-    Guid? OrderId, string? MessageType);
+    Guid? OrderId, string? MessageType, string TraceParent);
 
 internal sealed class DynamoDbOutboxStore(IAmazonDynamoDB client, string table, TimeProvider clock)
 {
@@ -44,7 +44,7 @@ internal sealed class DynamoDbOutboxStore(IAmazonDynamoDB client, string table, 
                     return new(eventKey, ReadId(claimed["message_id"]), token, claimed["destination"].S,
                         Document.FromAttributeMap(message).ToJson(), ReadInteger(claimed["attempt_count"]),
                         Guid.TryParse(message.GetValueOrDefault("order_id")?.S, out var orderId) ? orderId : null,
-                        message.GetValueOrDefault("message_type")?.S);
+                        message.GetValueOrDefault("message_type")?.S, claimed["trace_parent"].S);
                 }
 
                 await FailExpiredLastAttemptAsync(eventKey, due, cancellationToken);

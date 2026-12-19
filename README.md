@@ -236,6 +236,8 @@ Os comandos `--compensate-quote <order_id> <lock_operation_id>`, `--replace-char
 
 ## Instrumentação dos fluxos HTTP
 
-Verificação local atual da REQ-10-02: **290 testes completos aprovados, zero falhos/ignorados; 85,68% de cobertura**.
+Verificação local da REQ-10-02: **290 testes completos aprovados, zero falhos/ignorados; 85,68% de cobertura**.
 
 O [guia de observabilidade](docs/observabilidade.md) descreve identidade, configuração OTLP, propagação W3C, sanitização, testes completos e o aceite integrado da próxima subida de Hom. [Evidência da REQ-10-02](docs/evidencias/req-10-02.md).
+
+A REQ-10-03 persiste o contexto W3C junto da outbox e o publica como atributo SQS, preservando-o nas retentativas e na retomada. Cada tentativa tem seu próprio span: [contrato e reprodução](docs/observabilidade.md#contexto-durável-e-publicação-sqs--req-10-03) e [resultados completos/capturas locais](docs/evidencias/req-10-03.md). Consumo/e-mail seguem na REQ-10-04 e o aceite integrado permanece na próxima subida de Hom.
