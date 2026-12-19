@@ -16,6 +16,13 @@ locals {
   outbox_work_index    = "OutboxWork"
 
   global_secondary_indexes = {
+    Quotes = {
+      QuoteDecisionWait = {
+        hash_key   = "awaiting_partition"
+        range_key  = "issued_at"
+        projection = "KEYS_ONLY"
+      }
+    }
     Charges = {
       (local.charge_history_index) = {
         hash_key   = "order_id"
@@ -42,7 +49,7 @@ locals {
       suffix     = "quotes"
       hash_key   = "order_id"
       range_key  = "version"
-      attributes = { order_id = "S", version = "N" }
+      attributes = { order_id = "S", version = "N", awaiting_partition = "S", issued_at = "S" }
     }
     Charges = {
       suffix     = "charges"

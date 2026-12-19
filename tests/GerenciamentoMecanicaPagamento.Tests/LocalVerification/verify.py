@@ -137,7 +137,8 @@ def seed_database(aws):
         ('OrderChargeStateTable', 'order-charge-state'), ('PaymentsTable', 'payments')]}
     S, N, H, R = 'S', 'N', 'HASH', 'RANGE'
     requests = [
-        table(names['QuotesTable'], [('order_id', S), ('version', N)], [('order_id', H), ('version', R)]),
+        table(names['QuotesTable'], [('order_id', S), ('version', N), ('awaiting_partition', S), ('issued_at', S)],
+              [('order_id', H), ('version', R)], [('QuoteDecisionWait', [('awaiting_partition', H), ('issued_at', R)], 'KEYS_ONLY')]),
         table(names['IntegrationEventsTable'], [(k, S) for k in ['event_key', 'outbox_partition', 'outbox_position', 'notification_partition', 'notification_due_at']],
               [('event_key', H)], [('OutboxWork', [('outbox_partition', H), ('outbox_position', R)], 'KEYS_ONLY'),
                                    ('NotificationWork', [('notification_partition', H), ('notification_due_at', R)], 'KEYS_ONLY')]),
@@ -150,12 +151,23 @@ def seed_database(aws):
     item = {'order_id': {'S': ORDER}, 'version': {'N': '1'},
             'lock_operation_id': {'S': '33333333-3333-4333-8333-333333333333'},
             'issued_at': {'S': datetime.now(timezone.utc).isoformat()}, 'currency': {'S': 'BRL'},
-            'status': {'S': 'AWAITING_DECISION'}, 'total': {'N': '20'}, 'items': {'L': [{'M': {
+            'status': {'S': 'AWAITING_DECISION'}, 'awaiting_partition': {'S': 'AWAITING_DECISION'},
+            'total': {'N': '20'}, 'items': {'L': [{'M': {
                 'type': {'S': 'SERVICE'}, 'resource_id': {'S': '44444444-4444-4444-8444-444444444444'},
                 'description': {'S': 'Servico local de demonstracao'}, 'quantity': {'N': '1'},
                 'unit_price': {'N': '20'}, 'subtotal': {'N': '20'}}}]}}
     aws('put-item', {'TableName': names['QuotesTable'], 'Item': item})
     return names
+
+
+def verify_quote_wait_index(aws, names, checks):
+    waiting = aws('query', {'TableName': names['QuotesTable'], 'IndexName': 'QuoteDecisionWait',
+                            'KeyConditionExpression': 'awaiting_partition = :waiting',
+                            'ExpressionAttributeValues': {':waiting': {'S': 'AWAITING_DECISION'}},
+                            'ConsistentRead': False})['Items']
+    if len(waiting) != 1 or set(waiting[0]) != {'order_id', 'version', 'awaiting_partition', 'issued_at'}:
+        raise RuntimeError('Índice de espera não corresponde à fixture e projeção técnica locais.')
+    checks['quote_wait_index'] = {'count': len(waiting), 'projection': 'KEYS_ONLY', 'version': 1}
 
 
 def close_references(server):
@@ -279,6 +291,7 @@ def run_verification(repo, dll, output, report, serve, resources):
     aws = dynamodb_client(endpoint, directory, env)
     wait_for_database(aws)
     names = seed_database(aws)
+    verify_quote_wait_index(aws, names, report['checks'])
     reference_url, cert = start_references(directory, resources)
     customer_token = configure_host(env, names, endpoint, reference_url, cert, directory)
     host, base_url = start_host(repo, dll, output, env, resources)

@@ -39,8 +39,15 @@ public abstract class DynamoDbLocalTests
         {
             TableName = QuotesTable,
             BillingMode = BillingMode.PAY_PER_REQUEST,
-            AttributeDefinitions = [new("order_id", ScalarAttributeType.S), new("version", ScalarAttributeType.N)],
-            KeySchema = [new("order_id", KeyType.HASH), new("version", KeyType.RANGE)]
+            AttributeDefinitions = [new("order_id", ScalarAttributeType.S), new("version", ScalarAttributeType.N),
+                new(DynamoDbQuoteWaitReader.PartitionAttribute, ScalarAttributeType.S), new("issued_at", ScalarAttributeType.S)],
+            KeySchema = [new("order_id", KeyType.HASH), new("version", KeyType.RANGE)],
+            GlobalSecondaryIndexes = [new()
+            {
+                IndexName = DynamoDbQuoteWaitReader.Index,
+                KeySchema = [new(DynamoDbQuoteWaitReader.PartitionAttribute, KeyType.HASH), new("issued_at", KeyType.RANGE)],
+                Projection = new() { ProjectionType = ProjectionType.KEYS_ONLY }
+            }]
         }, deadline.Token);
         await Client.CreateTableAsync(new CreateTableRequest
         {

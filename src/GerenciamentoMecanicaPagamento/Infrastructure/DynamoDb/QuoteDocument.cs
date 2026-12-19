@@ -15,7 +15,8 @@ internal static class QuoteDocument
         ["currency"] = Text(quote.Currency),
         ["items"] = new() { L = quote.Items.Select(WriteItem).ToList() },
         ["total"] = Number(quote.Total),
-        ["status"] = Text(Status(quote.Status))
+        ["status"] = Text(Status(quote.Status)),
+        [DynamoDbQuoteWaitReader.PartitionAttribute] = Text(DynamoDbQuoteWaitReader.Partition)
     };
 
     public static Quote Read(Dictionary<string, AttributeValue> item)

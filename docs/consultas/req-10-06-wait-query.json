@@ -1,0 +1,15 @@
+{
+  "TableName": "mecanica-hom-pagamento-quotes",
+  "IndexName": "QuoteDecisionWait",
+  "KeyConditionExpression": "#partition = :partition",
+  "ExpressionAttributeNames": {
+    "#partition": "awaiting_partition",
+    "#version": "version"
+  },
+  "ExpressionAttributeValues": {
+    ":partition": { "S": "AWAITING_DECISION" }
+  },
+  "ProjectionExpression": "order_id, #version, issued_at",
+  "Limit": 100,
+  "ConsistentRead": false
+}

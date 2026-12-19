@@ -1,4 +1,5 @@
 using GerenciamentoMecanica.Observability;
+using GerenciamentoMecanicaPagamento.Infrastructure.Observability;
 using GerenciamentoMecanica.OpenApi;
 using GerenciamentoMecanicaPagamento.Infrastructure;
 using GerenciamentoMecanicaPagamento.Infrastructure.Authentication;
@@ -26,9 +27,12 @@ builder.Services.AddHealthChecks()
     .AddCheck<PaymentStorageHealthCheck>("dynamodb", tags: ["ready"], timeout: TimeSpan.FromSeconds(2));
 builder.Services.AddSingleton<IAmazonDynamoDB>(_ =>
     new AmazonDynamoDBClient(RegionEndpoint.GetBySystemName(GetDynamoSetting("Region"))));
+builder.Services.AddMetrics();
+if (!commandOnly) builder.Services.AddSingleton<QuoteWaitTelemetry>();
 builder.Services.AddSingleton<IQuoteStore>(services =>
     new DynamoDbQuoteStore(services.GetRequiredService<IAmazonDynamoDB>(),
-        GetDynamoSetting("QuotesTable"), GetDynamoSetting("IntegrationEventsTable")));
+        GetDynamoSetting("QuotesTable"), GetDynamoSetting("IntegrationEventsTable"),
+        services.GetService<QuoteWaitTelemetry>()));
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<DynamoDbPaymentLedger>(services =>
@@ -66,6 +70,12 @@ if (!commandOnly)
     builder.Services.AddOutbox(builder.Configuration);
     builder.Services.AddInbox(builder.Configuration);
     builder.Services.AddNotificationWorker(builder.Configuration);
+    if (builder.Configuration.GetValue<bool>("Telemetry:Enabled"))
+    {
+        builder.Services.AddSingleton<IQuoteWaitReader>(services => new DynamoDbQuoteWaitReader(
+            services.GetRequiredService<IAmazonDynamoDB>(), GetDynamoSetting("QuotesTable"), services.GetRequiredService<TimeProvider>()));
+        builder.Services.AddHostedService<QuoteWaitWorker>();
+    }
 }
 
 builder.Services.AddPublicOpenApi();

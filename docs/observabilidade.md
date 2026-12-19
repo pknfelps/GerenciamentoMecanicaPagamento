@@ -1,8 +1,8 @@
-# Instrumentação OpenTelemetry — REQ-10-02/03
+# Instrumentação OpenTelemetry — REQ-10-02/03/06
 
 [README](../README.md) · [Tarefa no Notion](https://app.notion.com/p/42490f7d0db6812ba126fc27eab3587a) · [Implementação](../src/Shared/ServiceTelemetry.cs) · [Testes](../tests/Shared/ServiceTelemetryTests.cs)
 
-O adaptador interno é versionado com o proprietário do serviço, seguindo o padrão dos outros arquivos `src/Shared`. A base da REQ-10-02 foi verificada nos quatro proprietários; a REQ-10-03 acrescenta a sanitização de spans de publicação nas cópias de OS, Catálogo/Estoque e Pagamento; em OS o arquivo é compilado separadamente na API e no Compositor. Não há dependência binária entre os serviços para iniciar a observabilidade.
+O adaptador interno é versionado com o proprietário do serviço, seguindo o padrão dos outros arquivos `src/Shared`. A base da REQ-10-02 foi verificada nos quatro proprietários; a REQ-10-03 acrescenta a sanitização de spans de publicação nas cópias de OS, Catálogo/Estoque e Pagamento; em OS o arquivo é compilado separadamente na API e no Compositor. A REQ-10-06 estende a cópia de Pagamento com o meter e os campos técnicos de espera por decisão; as cópias dos demais proprietários mantêm suas próprias versões. Não há dependência binária entre os serviços para iniciar a observabilidade.
 
 ## Identidade e configuração
 
@@ -36,7 +36,7 @@ Npgsql usa a fonte de Activity nativa. Não foi acrescentada uma dependência de
 
 O processador remove tags arbitrárias, URL/path/query reais, headers, payloads, SQL, baggage, tracestate e metadados dos links. Mantém método normalizado, status HTTP, template de rota de servidor, dependência lógica de uma lista fechada e operação SQL reconhecida. Nomes de spans e descrições de erro são técnicos; eventos também recebem texto fixo. Não há captura de corpo de negócio nem stacktrace exportado.
 
-As métricas incluem HTTP de servidor, runtime, Npgsql e o meter de integrações existente quando emitido pelo componente. Views restringem as dimensões HTTP/DB/integrações; exemplares ficam desligados para não transportar atributos descartados. A coleta não assina o meter HTTP de cliente, evitando incluir o tráfego do próprio exporter. Métricas usam temporalidade delta, intervalo de 30 s e timeout de exportação de 3 s. Métricas de etapa/espera/falha de Saga pertencem às REQs 10-05/06/07.
+As métricas incluem HTTP de servidor, runtime, Npgsql e o meter de integrações existente quando emitido pelo componente. Views restringem as dimensões HTTP/DB/integrações; exemplares ficam desligados para não transportar atributos descartados. A coleta não assina o meter HTTP de cliente, evitando incluir o tráfego do próprio exporter. Métricas usam temporalidade delta, intervalo de 30 s e timeout de exportação de 3 s. A REQ-10-06 acrescenta espera por decisão em Pagamento, descrita no guia abaixo. Etapas de OS estão na REQ-10-05 e falhas/compensações específicas seguem na REQ-10-07.
 
 Console e OTLP usam logs estruturados restritos. O conteúdo livre/formatado da mensagem, a exceção bruta e os scopes não são exportados. O corpo é fixo; identificadores UUID de OS/mensagem/operação/cobrança e versão positiva de orçamento podem ser preservados, além do tipo da exceção. Console inclui serviço, ambiente, horário, severidade, event_id e trace_id/span_id atuais. O OTLP usa a correlação nativa do LogRecord. Essa redução intencional exige consultar traces/event_id e a origem do log, em vez de depender de textos arbitrários com dados de negócio.
 
@@ -75,3 +75,7 @@ Os spans permitem apenas sistema/operação constantes, UUID de mensagem/OS, nú
 Os Init.sql atualizados seguem o provisionamento limpo já adotado pelo projeto. Não executar o schema novo sobre um banco provisionado anteriormente nem iniciar publicadores novos com itens antigos sem `trace_parent`: não foi criada migração ou backfill. A próxima subida de Hom recria os bancos/recursos vazios conforme o procedimento existente.
 
 Para repetir a verificação, iniciar Docker e preparar o perfil SQS local de Infraestrutura com `local/saga/sqs.py up --include-email --smoke`. Definir `SAGA_SQS_TEST_MANIFEST` para o manifesto gerado, executar uma solução por vez e usar os perfis completos indicados no README (incluindo SagaIntegration e BddMercadoPago em Pagamento). A variável opcional `OUTBOX_TRACE_EVIDENCE_DIRECTORY` indica onde os testes salvam as projeções técnicas efetivamente recebidas no SQS e os spans exportados em memória. Os arquivos brutos/credenciais do emulador ficam fora do Git. Consumo e EmailFunction serão correlacionados na REQ-10-04; ingestão externa e o fluxo provisionado continuam pendentes de Hom nas REQs 10-01/11.
+
+## Espera por decisão — REQ-10-06
+
+O [guia de espera por orçamento](observabilidade-espera-orcamento.md) descreve volume, idade, defasagem da coleta, duração por versão/resultado, índice e IAM restritos, dimensões fechadas e consultas de referência. A [evidência local](evidencias/req-10-06.md) distingue a verificação completa em Docker do aceite integrado da próxima subida.

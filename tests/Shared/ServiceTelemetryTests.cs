@@ -18,7 +18,7 @@ using OpenTelemetry.Trace;
 namespace GerenciamentoMecanica.TelemetryTests;
 
 [TestFixture, NonParallelizable]
-public sealed class ServiceTelemetryTests
+public sealed partial class ServiceTelemetryTests
 {
     private const string Private = "PRIVATE_SENTINEL_DO_NOT_EXPORT";
     private static string Service => typeof(ServiceTelemetry).Assembly.GetName().Name switch

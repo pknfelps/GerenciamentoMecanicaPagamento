@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Reflection;
 using System.Text.Json;
 using Microsoft.AspNetCore.Routing;
@@ -63,13 +64,14 @@ internal static class ServiceTelemetry
                 .AddProcessor(new SafeTraceProcessor())
                 .AddOtlpExporter(options => Configure(options, settings, "traces")))
             .WithMetrics(metrics => metrics
-                .AddMeter("Microsoft.AspNetCore.Hosting", "System.Runtime", "Npgsql", "Mecanica.Integrations")
+                .AddMeter("Microsoft.AspNetCore.Hosting", "System.Runtime", "Npgsql", "Mecanica.Integrations", "Mecanica.Quotes")
                 .AddView("http.*", new MetricStreamConfiguration
                 {
                     TagKeys = ["http.request.method", "http.route", "http.response.status_code", "network.protocol.version", "error.type"]
                 })
                 .AddView("db.*", new MetricStreamConfiguration { TagKeys = ["db.system.name", "db.operation.name", "error.type"] })
                 .AddView("mecanica.integrations.*", new MetricStreamConfiguration { TagKeys = ["integration", "operation", "purpose", "outcome"] })
+                .AddView(QuoteMetricView)
                 .SetExemplarFilter(ExemplarFilterType.AlwaysOff)
                 .AddOtlpExporter((options, reader) =>
                 {
@@ -89,6 +91,19 @@ internal static class ServiceTelemetry
         });
         builder.Logging.AddFilter<OpenTelemetryLoggerProvider>(null, LogLevel.Information);
         return builder;
+    }
+
+    internal static MetricStreamConfiguration? QuoteMetricView(Instrument instrument)
+    {
+        if (instrument.Meter.Name != "Mecanica.Quotes") return null;
+        string[] tags = ["outcome", "operation"];
+        return instrument is Histogram<double>
+            ? new ExplicitBucketHistogramConfiguration
+            {
+                TagKeys = tags,
+                Boundaries = [0, 1, 5, 15, 30, 60, 120, 300, 600, 1800, 3600, 7200, 14400, 28800, 86400, 172800, 604800]
+            }
+            : new MetricStreamConfiguration { TagKeys = tags };
     }
 
     private static void Configure(OtlpExporterOptions options, TelemetrySettings settings, string signal)
@@ -126,6 +141,10 @@ internal static class ServiceTelemetry
                 fields[key] = id.ToString();
             else if (key == "quote_version" && int.TryParse(pair.Value?.ToString(), out var version) && version > 0)
                 fields[key] = version;
+            else if (key == "outcome" && pair.Value is string outcome && outcome is "approved" or "rejected" or "changes_requested" or "failure") fields[key] = outcome;
+            else if (key == "operation" && pair.Value is string operation && operation is "record_decision" or "collect_waiting") fields[key] = operation;
+            else if (key == "wait_seconds" && pair.Value is double seconds && double.IsFinite(seconds) && seconds >= 0) fields[key] = seconds;
+            else if (key is "issued_at" or "decided_at" && pair.Value is DateTime { Kind: DateTimeKind.Utc } at && at != DateTime.MinValue && at != DateTime.MaxValue) fields[key] = at;
         }
         if (error is not null)
             fields["exception.type"] = error.GetType().FullName;
@@ -217,6 +236,8 @@ internal sealed class SafeTraceProcessor : BaseProcessor<Activity>
 {
     public override void OnEnd(Activity activity)
     {
+        var quote = activity.Source.Name == "Mecanica.Quotes" && activity.Kind == ActivityKind.Internal;
+        var quoteFields = quote ? ServiceTelemetry.LogFields(activity.TagObjects, null) : [];
         var database = activity.Source.Name == "Npgsql";
         var method = ServiceTelemetry.Method(activity.GetTagItem("http.request.method") as string);
         var status = activity.GetTagItem("http.response.status_code");
@@ -229,7 +250,12 @@ internal sealed class SafeTraceProcessor : BaseProcessor<Activity>
         foreach (var tag in activity.TagObjects.ToArray()) activity.SetTag(tag.Key, null);
         foreach (var item in activity.Baggage.ToArray()) activity.SetBaggage(item.Key, null);
         activity.TraceStateString = null;
-        if (outbox)
+        if (quote)
+        {
+            activity.DisplayName = "quote decision";
+            foreach (var field in quoteFields) activity.SetTag(field.Key, field.Value);
+        }
+        else if (outbox)
         {
             activity.DisplayName = "sqs publish";
             activity.SetTag("messaging.system", "aws_sqs");
