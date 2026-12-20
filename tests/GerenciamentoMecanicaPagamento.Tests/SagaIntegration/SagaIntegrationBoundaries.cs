@@ -12,7 +12,7 @@ public sealed partial class SagaIntegrationTests
         : Orders.IAttendance, IOrderCustomerAccess, IOrderPaymentState
     {
         public Task<Orders.CustomerReference?> GetCustomerAsync(Guid id, CancellationToken cancellationToken) =>
-            Task.FromResult<Orders.CustomerReference?>(new(id, "cliente-local", "Active"));
+            Task.FromResult<Orders.CustomerReference?>(new(id, "cliente-local", "Active", "Cliente local", "cliente@example.test"));
 
         public Task<Orders.VehicleReference?> GetVehicleAsync(Guid id, CancellationToken cancellationToken) =>
             Task.FromResult<Orders.VehicleReference?>(new(id, "cliente-local"));
