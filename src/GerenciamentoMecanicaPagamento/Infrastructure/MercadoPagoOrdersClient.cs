@@ -61,8 +61,8 @@ internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsMan
         return address;
     }
 
-    public Task<ProviderOrder> CreateAsync(ProviderChargeRequest charge, CancellationToken cancellationToken) =>
-        ObserveAsync("mercado_pago.create", () => CreateCoreAsync(charge, cancellationToken), cancellationToken, charge.ChargeId);
+    public Task<ProviderOrder> CreateAsync(ProviderChargeRequest request, CancellationToken cancellationToken) =>
+        ObserveAsync("mercado_pago.create", () => CreateCoreAsync(request, cancellationToken), cancellationToken, request.ChargeId);
     public Task<ProviderOrder> GetAsync(string resourceId, CancellationToken cancellationToken) =>
         ObserveAsync("mercado_pago.read", () => GetCoreAsync(resourceId, cancellationToken), cancellationToken);
     public Task<ProviderOrder> CancelAsync(string resourceId, string idempotencyKey, CancellationToken cancellationToken) =>
@@ -75,12 +75,12 @@ internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsMan
         try
         {
             var result = await action();
-            OperationSignals.Record(operation, "succeeded", chargeId: chargeId, logger: logger);
+            OperationSignals.Record(operation, "succeeded", correlation: new(ChargeId: chargeId), logger: logger);
             return result;
         }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
-            OperationSignals.Record(operation, "technical_failure", chargeId: chargeId, logger: logger);
+            OperationSignals.Record(operation, "technical_failure", correlation: new(ChargeId: chargeId), logger: logger);
             throw;
         }
     }

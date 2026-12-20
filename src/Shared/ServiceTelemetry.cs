@@ -20,6 +20,7 @@ internal static class ServiceTelemetry
     internal const string SafeError = "Falha tecnica na operacao.";
     internal const string RouteProperty = "mecanica.telemetry.route";
     private static readonly HashSet<string> Methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
+    private static readonly string[] Dependencies = ["atendimento", "os", "catalogo-estoque", "pagamento", "compositor"];
 
     public static WebApplicationBuilder AddServiceObservability(this WebApplicationBuilder builder, string serviceName)
     {
@@ -123,11 +124,12 @@ internal static class ServiceTelemetry
     private static string Dependency(Uri? uri)
     {
         var host = uri?.Host ?? "";
-        foreach (var name in new[] { "atendimento", "os", "catalogo-estoque", "pagamento", "compositor" })
-            if (host == name || host.StartsWith(name + ".", StringComparison.OrdinalIgnoreCase))
-                return "mecanica-" + name;
-        return host == "api.mercadopago.com" ? "mercado-pago"
-            : host.EndsWith(".amazonaws.com", StringComparison.OrdinalIgnoreCase) ? "aws" : "http-dependency";
+        var service = Dependencies.FirstOrDefault(name =>
+            host == name || host.StartsWith(name + ".", StringComparison.OrdinalIgnoreCase));
+        if (service is not null) return "mecanica-" + service;
+
+        if (host == "api.mercadopago.com") return "mercado-pago";
+        return host.EndsWith(".amazonaws.com", StringComparison.OrdinalIgnoreCase) ? "aws" : "http-dependency";
     }
 
     internal static List<KeyValuePair<string, object?>> LogFields(IEnumerable<KeyValuePair<string, object?>>? values, Exception? error)
@@ -136,27 +138,31 @@ internal static class ServiceTelemetry
         foreach (var pair in values ?? [])
         {
             var key = pair.Key.ToLowerInvariant().Replace("orderid", "order_id").Replace("messageid", "message_id")
-                .Replace("operationid", "operation_id").Replace("chargeid", "charge_id").Replace("quoteversion", "quote_version");
-            if (key is "order_id" or "message_id" or "operation_id" or "charge_id" &&
-                Guid.TryParse(pair.Value?.ToString(), out var id))
-                fields[key] = id.ToString();
-            else if (key == "notification_key" && OperationSignals.NotificationKey(pair.Value as string)) fields[key] = pair.Value;
-            else if (key == "operation" && OperationSignals.Operation(pair.Value as string)) fields[key] = pair.Value;
-            else if (key == "outcome" && OperationSignals.Outcome(pair.Value as string)) fields[key] = pair.Value;
-            else if (key == "operational_state" && OperationSignals.State(pair.Value as string)) fields[key] = pair.Value;
-            else if (key == "attempt" && pair.Value is int count && count > 0) fields[key] = count;
-            else if (key == "quote_version" && int.TryParse(pair.Value?.ToString(), out var version) && version > 0)
-                fields[key] = version;
-            else if (key == "outcome" && pair.Value is string outcome && outcome is "approved" or "rejected" or "changes_requested" or "failure") fields[key] = outcome;
-            else if (key == "notification_key" && OperationSignals.NotificationKey(pair.Value as string)) fields[key] = pair.Value;
-            else if (key == "operation" && pair.Value is string operation && operation is "record_decision" or "collect_waiting") fields[key] = operation;
-            else if (key == "wait_seconds" && pair.Value is double seconds && double.IsFinite(seconds) && seconds >= 0) fields[key] = seconds;
-            else if (key is "issued_at" or "decided_at" && pair.Value is DateTime { Kind: DateTimeKind.Utc } at && at != DateTime.MinValue && at != DateTime.MaxValue) fields[key] = at;
+                .Replace("operationid", "operation_id").Replace("chargeid", "charge_id").Replace("quoteversion", "quote_version")
+                .Replace("operationalstate", "operational_state").Replace("notificationkey", "notification_key")
+                .Replace("waitseconds", "wait_seconds").Replace("issuedat", "issued_at").Replace("decidedat", "decided_at");
+            var sanitized = SanitizeLogField(key, pair.Value);
+            if (sanitized is not null)
+                fields[key] = sanitized;
         }
         if (error is not null)
             fields["exception.type"] = error.GetType().FullName;
         return fields.ToList();
     }
+
+    private static object? SanitizeLogField(string key, object? value) => key switch
+    {
+        "order_id" or "message_id" or "operation_id" or "charge_id" when Guid.TryParse(value?.ToString(), out var id) => id.ToString(),
+        "notification_key" when OperationSignals.NotificationKey(value as string) => value,
+        "operation" when OperationSignals.Operation(value as string) || value is "record_decision" or "collect_waiting" => value,
+        "outcome" when OperationSignals.Outcome(value as string) || value is "approved" or "rejected" or "changes_requested" or "failure" => value,
+        "operational_state" when OperationSignals.State(value as string) => value,
+        "attempt" when value is int count && count > 0 => count,
+        "quote_version" when int.TryParse(value?.ToString(), out var version) && version > 0 => version,
+        "wait_seconds" when value is double seconds && double.IsFinite(seconds) && seconds >= 0 => seconds,
+        "issued_at" or "decided_at" when value is DateTime { Kind: DateTimeKind.Utc } at && at != DateTime.MinValue && at != DateTime.MaxValue => at,
+        _ => null
+    };
 }
 
 internal sealed record TelemetrySettings(bool Enabled, Uri? Endpoint, string Environment, string Version,
@@ -170,21 +176,31 @@ internal sealed record TelemetrySettings(bool Enabled, Uri? Endpoint, string Env
         var environment = config["Runtime:Environment"] ?? "local";
         if (environment is not ("local" or "hom" or "prd"))
             throw new InvalidOperationException("Ambiente da telemetria invalido.");
-        Uri? endpoint = null;
-        if (enabled)
-        {
-            foreach (var signal in new[] { "", "TRACES_", "METRICS_", "LOGS_" })
-                if (!string.IsNullOrEmpty(config[$"OTEL_EXPORTER_OTLP_{signal}HEADERS"]) ||
-                    (signal.Length > 0 && (config[$"OTEL_EXPORTER_OTLP_{signal}ENDPOINT"] is not null || config[$"OTEL_EXPORTER_OTLP_{signal}PROTOCOL"] is not null)))
-                    throw new InvalidOperationException("Use o Collector unico, sem credenciais ou overrides por sinal.");
-            if (config["OTEL_EXPORTER_OTLP_PROTOCOL"] is { } protocol && protocol != "http/protobuf")
-                throw new InvalidOperationException("O Collector exige OTLP HTTP/protobuf.");
-            if (!Uri.TryCreate(config["OTEL_EXPORTER_OTLP_ENDPOINT"], UriKind.Absolute, out endpoint) ||
-                endpoint.Scheme is not ("http" or "https") || endpoint.UserInfo.Length > 0 || endpoint.Query.Length > 0 || endpoint.Fragment.Length > 0)
-                throw new InvalidOperationException("Endpoint do Collector invalido.");
-        }
+        var endpoint = enabled ? ReadEndpoint(config) : null;
         var metadata = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+', 2).ElementAtOrDefault(1);
         var version = metadata is { Length: >= 40 } && metadata[..40].All(Uri.IsHexDigit) ? metadata[..40].ToLowerInvariant() : "local";
+        return new(enabled, endpoint, environment, version, ReadAttributes(config, environment));
+    }
+
+    private static Uri ReadEndpoint(IConfiguration config)
+    {
+        foreach (var signal in new[] { "", "TRACES_", "METRICS_", "LOGS_" })
+        {
+            if (!string.IsNullOrEmpty(config[$"OTEL_EXPORTER_OTLP_{signal}HEADERS"]) ||
+                (signal.Length > 0 && (config[$"OTEL_EXPORTER_OTLP_{signal}ENDPOINT"] is not null ||
+                    config[$"OTEL_EXPORTER_OTLP_{signal}PROTOCOL"] is not null)))
+                throw new InvalidOperationException("Use o Collector unico, sem credenciais ou overrides por sinal.");
+        }
+        if (config["OTEL_EXPORTER_OTLP_PROTOCOL"] is { } protocol && protocol != "http/protobuf")
+            throw new InvalidOperationException("O Collector exige OTLP HTTP/protobuf.");
+        if (!Uri.TryCreate(config["OTEL_EXPORTER_OTLP_ENDPOINT"], UriKind.Absolute, out var endpoint) ||
+            endpoint.Scheme is not ("http" or "https") || endpoint.UserInfo.Length > 0 || endpoint.Query.Length > 0 || endpoint.Fragment.Length > 0)
+            throw new InvalidOperationException("Endpoint do Collector invalido.");
+        return endpoint;
+    }
+
+    private static KeyValuePair<string, object>[] ReadAttributes(IConfiguration config, string environment)
+    {
         var attrs = new List<KeyValuePair<string, object>> { new("deployment.environment.name", environment) };
         if (config["K8S_POD_UID"] is { Length: > 0 } uid)
         {
@@ -197,7 +213,7 @@ internal sealed record TelemetrySettings(bool Enabled, Uri? Endpoint, string Env
                 throw new InvalidOperationException("Nome do container invalido.");
             attrs.Add(new("k8s.container.name", container));
         }
-        return new(enabled, endpoint, environment, version, attrs.ToArray());
+        return attrs.ToArray();
     }
 
     internal bool IsExport(Uri? uri) => uri is not null && Endpoint is not null &&
@@ -235,81 +251,104 @@ internal sealed class W3COnlyDistributedPropagator : DistributedContextPropagato
 internal sealed class ProbeSampler(IHttpContextAccessor accessor) : Sampler
 {
     private readonly Sampler parent = new ParentBasedSampler(new AlwaysOnSampler());
-    public override SamplingResult ShouldSample(in SamplingParameters parameters) =>
-        ServiceTelemetry.IsProbe(accessor.HttpContext?.Request.Path) ? new(SamplingDecision.Drop) : parent.ShouldSample(parameters);
+    public override SamplingResult ShouldSample(in SamplingParameters samplingParameters) =>
+        ServiceTelemetry.IsProbe(accessor.HttpContext?.Request.Path) ? new(SamplingDecision.Drop) : parent.ShouldSample(samplingParameters);
 }
 
 internal sealed class SafeTraceProcessor : BaseProcessor<Activity>
 {
     public override void OnEnd(Activity activity)
     {
-        var quote = activity.Source.Name == "Mecanica.Quotes" && activity.Kind == ActivityKind.Internal;
-        var quoteFields = quote ? ServiceTelemetry.LogFields(activity.TagObjects, null) : [];
-        var operational = activity.Source.Name == OperationSignals.MeterName && activity.Kind == ActivityKind.Internal;
-        var operationalFields = operational ? ServiceTelemetry.LogFields(activity.TagObjects, null) : [];
-        var database = activity.Source.Name == "Npgsql";
-        var method = ServiceTelemetry.Method(activity.GetTagItem("http.request.method") as string);
-        var status = activity.GetTagItem("http.response.status_code");
-        var peer = activity.GetTagItem("peer.service") as string;
-        var databaseOperation = activity.GetTagItem("db.operation.name") as string;
-        var outbox = activity.Source.Name == "Mecanica.Outbox" && activity.Kind == ActivityKind.Producer;
-        var messageId = activity.GetTagItem("messaging.message.id") as string;
-        var orderId = activity.GetTagItem("order_id") as string;
-        var attempt = activity.GetTagItem("messaging.operation.attempt");
-        foreach (var tag in activity.TagObjects.ToArray()) activity.SetTag(tag.Key, null);
+        SanitizeTags(activity);
+
         foreach (var item in activity.Baggage.ToArray()) activity.SetBaggage(item.Key, null);
         activity.TraceStateString = null;
-        if (quote)
-        {
-            activity.DisplayName = "quote decision";
-            foreach (var field in quoteFields) activity.SetTag(field.Key, field.Value);
-        }
-        else if (operational)
-        {
-            activity.DisplayName = "operation result";
-            foreach (var field in operationalFields) activity.SetTag(field.Key, field.Value);
-        }
-        else if (outbox)
-        {
-            activity.DisplayName = "sqs publish";
-            activity.SetTag("messaging.system", "aws_sqs");
-            activity.SetTag("messaging.operation.name", "send");
-            if (Guid.TryParse(messageId, out var message)) activity.SetTag("messaging.message.id", message.ToString());
-            if (Guid.TryParse(orderId, out var order)) activity.SetTag("order_id", order.ToString());
-            if (attempt is int number && number > 0) activity.SetTag("messaging.operation.attempt", number);
-            if (activity.Status == ActivityStatusCode.Error) activity.SetTag("error.type", "messaging.publish.failed");
-        }
-        else if (database)
-        {
-            activity.SetTag("db.system.name", "postgresql");
-            if (databaseOperation is "SELECT" or "INSERT" or "UPDATE" or "DELETE" or "BEGIN" or "COMMIT" or "ROLLBACK")
-                activity.SetTag("db.operation.name", databaseOperation);
-            activity.DisplayName = "postgresql";
-        }
-        else if (activity.Kind is ActivityKind.Server or ActivityKind.Client)
-        {
-            activity.SetTag("http.request.method", method);
-            if (status is int code && code is >= 100 and <= 599) activity.SetTag("http.response.status_code", code);
-            if (activity.Kind == ActivityKind.Server)
-            {
-                var route = activity.GetCustomProperty(ServiceTelemetry.RouteProperty) as string ?? "unmatched";
-                activity.SetTag("http.route", route);
-                activity.DisplayName = method + " " + route;
-            }
-            else
-            {
-                if (peer is "mecanica-atendimento" or "mecanica-os" or "mecanica-catalogo-estoque" or "mecanica-pagamento" or "mecanica-compositor" or "mercado-pago" or "aws" or "http-dependency")
-                    activity.SetTag("peer.service", peer);
-                activity.DisplayName = "HTTP " + method;
-            }
-        }
-        else activity.DisplayName = "operation";
         foreach (ref var item in activity.EnumerateEvents())
             item = new ActivityEvent(item.Name == "exception" ? "exception" : "technical-event", item.Timestamp,
                 new ActivityTagsCollection { { "exception.message", ServiceTelemetry.SafeError } });
         foreach (ref var link in activity.EnumerateLinks())
             link = new ActivityLink(new ActivityContext(link.Context.TraceId, link.Context.SpanId, link.Context.TraceFlags, isRemote: link.Context.IsRemote));
         if (activity.Status == ActivityStatusCode.Error) activity.SetStatus(ActivityStatusCode.Error, ServiceTelemetry.SafeError);
+    }
+
+    private static void SanitizeTags(Activity activity)
+    {
+        if (activity.Source.Name == "Mecanica.Quotes" && activity.Kind == ActivityKind.Internal)
+            SanitizeFields(activity, "quote decision");
+        else if (activity.Source.Name == OperationSignals.MeterName && activity.Kind == ActivityKind.Internal)
+            SanitizeFields(activity, "operation result");
+        else if (activity.Source.Name == "Mecanica.Outbox" && activity.Kind == ActivityKind.Producer)
+            SanitizeOutbox(activity);
+        else if (activity.Source.Name == "Npgsql")
+            SanitizeDatabase(activity);
+        else if (activity.Kind is ActivityKind.Server or ActivityKind.Client)
+            SanitizeHttp(activity);
+        else
+        {
+            ClearTags(activity);
+            activity.DisplayName = "operation";
+        }
+
+    }
+
+    private static void ClearTags(Activity activity)
+    {
+        foreach (var tag in activity.TagObjects.ToArray()) activity.SetTag(tag.Key, null);
+    }
+
+    private static void SanitizeFields(Activity activity, string displayName)
+    {
+        var fields = ServiceTelemetry.LogFields(activity.TagObjects, null);
+        ClearTags(activity);
+        activity.DisplayName = displayName;
+        foreach (var field in fields) activity.SetTag(field.Key, field.Value);
+    }
+
+    private static void SanitizeOutbox(Activity activity)
+    {
+        var messageId = activity.GetTagItem("messaging.message.id") as string;
+        var orderId = activity.GetTagItem("order_id") as string;
+        var attempt = activity.GetTagItem("messaging.operation.attempt");
+        ClearTags(activity);
+        activity.DisplayName = "sqs publish";
+        activity.SetTag("messaging.system", "aws_sqs");
+        activity.SetTag("messaging.operation.name", "send");
+        if (Guid.TryParse(messageId, out var message)) activity.SetTag("messaging.message.id", message.ToString());
+        if (Guid.TryParse(orderId, out var order)) activity.SetTag("order_id", order.ToString());
+        if (attempt is int number && number > 0) activity.SetTag("messaging.operation.attempt", number);
+        if (activity.Status == ActivityStatusCode.Error) activity.SetTag("error.type", "messaging.publish.failed");
+    }
+
+    private static void SanitizeDatabase(Activity activity)
+    {
+        var operation = activity.GetTagItem("db.operation.name") as string;
+        ClearTags(activity);
+        activity.SetTag("db.system.name", "postgresql");
+        if (operation is "SELECT" or "INSERT" or "UPDATE" or "DELETE" or "BEGIN" or "COMMIT" or "ROLLBACK")
+            activity.SetTag("db.operation.name", operation);
+        activity.DisplayName = "postgresql";
+    }
+
+    private static void SanitizeHttp(Activity activity)
+    {
+        var method = ServiceTelemetry.Method(activity.GetTagItem("http.request.method") as string);
+        var status = activity.GetTagItem("http.response.status_code");
+        var peer = activity.GetTagItem("peer.service") as string;
+        ClearTags(activity);
+        activity.SetTag("http.request.method", method);
+        if (status is int code && code is >= 100 and <= 599) activity.SetTag("http.response.status_code", code);
+        if (activity.Kind == ActivityKind.Server)
+        {
+            var route = activity.GetCustomProperty(ServiceTelemetry.RouteProperty) as string ?? "unmatched";
+            activity.SetTag("http.route", route);
+            activity.DisplayName = method + " " + route;
+        }
+        else
+        {
+            if (peer is "mecanica-atendimento" or "mecanica-os" or "mecanica-catalogo-estoque" or "mecanica-pagamento" or "mecanica-compositor" or "mercado-pago" or "aws" or "http-dependency")
+                activity.SetTag("peer.service", peer);
+            activity.DisplayName = "HTTP " + method;
+        }
     }
 }
 
@@ -332,14 +371,14 @@ internal sealed class SafeConsoleProvider(string service, string environment) : 
     public void Dispose() { }
     private sealed class Logger(string service, string environment) : ILogger
     {
-        public bool IsEnabled(LogLevel level) => level >= LogLevel.Information;
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Information;
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? error, Func<TState, Exception?, string> formatter)
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
-            if (!IsEnabled(level)) return;
-            var fields = ServiceTelemetry.LogFields(state as IEnumerable<KeyValuePair<string, object?>>, error).ToDictionary();
+            if (!IsEnabled(logLevel)) return;
+            var fields = ServiceTelemetry.LogFields(state as IEnumerable<KeyValuePair<string, object?>>, exception).ToDictionary();
             fields["service.name"] = service; fields["deployment.environment.name"] = environment;
-            fields["event_id"] = id.Id; fields["severity"] = level.ToString(); fields["message"] = ServiceTelemetry.SafeMessage;
+            fields["event_id"] = eventId.Id; fields["severity"] = logLevel.ToString(); fields["message"] = ServiceTelemetry.SafeMessage;
             fields["timestamp"] = DateTimeOffset.UtcNow;
             if (Activity.Current is { } activity)
             {

@@ -12,7 +12,7 @@ public sealed class OperationSignalContractTests
     {
         using var recording = new SignalRecording();
         var order = Guid.NewGuid();
-        OperationSignals.Record("order.transition", "business_rejected", orderId: order);
+        OperationSignals.Record("order.transition", "business_rejected", correlation: new(OrderId: order));
         Assert.That(recording.Count(OperationSignals.Events, "order.transition", "business_rejected"), Is.EqualTo(1));
         Assert.That(recording.Count(OperationSignals.TechnicalFailures, "order.transition"), Is.Zero);
         Assert.That(recording.Spans.Single().Status, Is.EqualTo(ActivityStatusCode.Ok));
@@ -26,7 +26,7 @@ public sealed class OperationSignalContractTests
     {
         using var recording = new SignalRecording();
         var order = Guid.NewGuid(); var message = Guid.NewGuid(); var operation = Guid.NewGuid(); var charge = Guid.NewGuid();
-        OperationSignals.Record("webhook.process", "failed", "FAILED", 5, order, message, operation, 2, charge);
+        OperationSignals.Record("webhook.process", "failed", "FAILED", 5, new(order, message, operation, 2, charge));
         var activity = recording.Spans.Single();
         activity.SetTag("private", "SECRET"); activity.AddBaggage("email", "SECRET");
         activity.TraceStateString = "private=SECRET";

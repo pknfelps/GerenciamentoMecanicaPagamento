@@ -94,10 +94,11 @@ internal sealed class QuoteWaitTelemetry
             activity?.SetTag("outcome", outcome);
             activity?.SetTag("wait_seconds", seconds);
             activity?.SetStatus(ActivityStatusCode.Ok);
-            logger.LogInformation(new EventId(2060, "QuoteDecisionCommitted"),
-                "Decisão confirmada na OS {order_id}, orçamento {quote_version}, operação {operation_id}, resultado {outcome}, emitido em {issued_at}, decidido em {decided_at}, espera {wait_seconds} segundos.",
-                quote.OrderId, quote.Version, quote.LockOperationId, outcome, quote.IssuedAt.UtcDateTime,
-                decision.RecordedAt.UtcDateTime, seconds);
+            if (logger.IsEnabled(LogLevel.Information))
+                logger.LogInformation(new EventId(2060, "QuoteDecisionCommitted"),
+                    "Decisão confirmada na OS {OrderId}, orçamento {QuoteVersion}, operação {OperationId}, resultado {Outcome}, emitido em {IssuedAt}, decidido em {DecidedAt}, espera {WaitSeconds} segundos.",
+                    quote.OrderId, quote.Version, quote.LockOperationId, outcome, quote.IssuedAt.UtcDateTime,
+                    decision.RecordedAt.UtcDateTime, seconds);
             decided.Record(seconds, new KeyValuePair<string, object?>("outcome", outcome));
         }
         catch { RecordFailure("record_decision"); }
@@ -110,7 +111,7 @@ internal sealed class QuoteWaitTelemetry
             if (operation is not ("record_decision" or "collect_waiting")) operation = "collect_waiting";
             failures.Add(1, new("operation", operation), new("outcome", "failure"));
             logger.LogWarning(new EventId(2061, "QuoteObservationFailed"),
-                "Falha técnica na observação de orçamento, operação {operation}.", operation);
+                "Falha técnica na observação de orçamento, operação {Operation}.", operation);
         }
         catch { /* Never change a committed decision because observation failed. */ }
     }

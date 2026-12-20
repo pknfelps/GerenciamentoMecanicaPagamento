@@ -107,8 +107,8 @@ internal sealed partial class DynamoDbQuoteStore
         ], cancellationToken);
         if (closed)
         {
-            OperationSignals.Record("quote.compensate", "compensation_requested", orderId: orderId,
-                messageId: messageId, operationId: operationId, quoteVersion: issue.Version, logger: logger);
+            OperationSignals.Record("quote.compensate", "compensation_requested",
+                correlation: new(orderId, messageId, operationId, issue.Version), logger: logger);
             return new(new(orderId, issue.Version, operationId), messageId);
         }
 

@@ -95,7 +95,7 @@ internal sealed class DynamoDbOutboxStore(IAmazonDynamoDB client, string table, 
             cancellationToken);
         if (saved is not null) Observe(saved, saved["status"].S);
         else OperationSignals.Record("outbox.publish", "lease_lost", attempt: lease.Attempt,
-            orderId: lease.OrderId, messageId: lease.MessageId, logger: logger);
+            correlation: new(lease.OrderId, lease.MessageId), logger: logger);
         return saved is not null;
     }
 
@@ -117,7 +117,7 @@ internal sealed class DynamoDbOutboxStore(IAmazonDynamoDB client, string table, 
                     }, cancellationToken);
                 if (updated is not null)
                 {
-                    OperationSignals.Record("outbox.publish", "resumed", "PENDING", messageId: messageId, logger: logger);
+                    OperationSignals.Record("outbox.publish", "resumed", "PENDING", correlation: new(MessageId: messageId), logger: logger);
                     return true;
                 }
             }

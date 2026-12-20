@@ -37,9 +37,11 @@ internal static class OperationSignals
             action is "order.created" or "order.updated" or "order.processed" or "order.canceled" or "order.expired" or "order.failed" && Digits(version);
     }
 
+    internal readonly record struct Correlation(Guid? OrderId = null, Guid? MessageId = null,
+        Guid? OperationId = null, int? QuoteVersion = null, Guid? ChargeId = null, string? ProviderNotificationKey = null);
+
     internal static void Record(string operation, string outcome, string state = "none", int attempt = 0,
-        Guid? orderId = null, Guid? messageId = null, Guid? operationId = null, int? quoteVersion = null,
-        Guid? chargeId = null, ILogger? logger = null, string? notificationKey = null)
+        Correlation correlation = default, ILogger? logger = null)
     {
         // Observation must never roll back a committed effect or alter the retry contract.
         try
@@ -51,24 +53,41 @@ internal static class OperationSignals
             if (technical) TechnicalCounter.Add(1, tags);
             if (state == "FAILED" && operation is "outbox.publish" or "webhook.process") TerminalCounter.Add(1, tags);
             using var activity = Source.StartActivity("operation result", ActivityKind.Internal);
-            activity?.SetTag("operation", operation);
-            activity?.SetTag("outcome", outcome);
-            activity?.SetTag("operational_state", state);
-            var key = NotificationKey(notificationKey) ? notificationKey : null;
-            if (key is not null) activity?.SetTag("notification_key", key);
-            if (attempt > 0) activity?.SetTag("attempt", attempt);
-            if (orderId is { } order) activity?.SetTag("order_id", order.ToString());
-            if (messageId is { } message) activity?.SetTag("message_id", message.ToString());
-            if (operationId is { } op) activity?.SetTag("operation_id", op.ToString());
-            if (quoteVersion is > 0) activity?.SetTag("quote_version", quoteVersion);
-            if (chargeId is { } charge) activity?.SetTag("charge_id", charge.ToString());
-            activity?.SetStatus(technical ? ActivityStatusCode.Error : ActivityStatusCode.Ok,
-                technical ? "Falha tecnica na operacao." : null);
-            logger?.Log(technical ? LogLevel.Warning : LogLevel.Information, new EventId(2070),
-                "Operação {operation}: {outcome}, estado {operational_state}, tentativa {attempt}. OS {order_id}, mensagem {message_id}, operação {operation_id}, versão {quote_version}, cobrança {charge_id}, notificação {notification_key}.",
-                operation, outcome, state, attempt, orderId, messageId, operationId, quoteVersion, chargeId, key);
+            correlation = correlation with { ProviderNotificationKey = NotificationKey(correlation.ProviderNotificationKey) ? correlation.ProviderNotificationKey : null };
+            RecordTrace(activity, operation, outcome, state, attempt, correlation, technical);
+            RecordLog(logger, operation, outcome, state, attempt, correlation, technical);
         }
         catch (Exception) { /* Telemetry is best effort; persistence remains authoritative. */ }
+    }
+
+    private static void RecordTrace(Activity? activity, string operation, string outcome, string state, int attempt,
+        Correlation correlation, bool technical)
+    {
+        if (activity is null) return;
+
+        activity.SetTag("operation", operation);
+        activity.SetTag("outcome", outcome);
+        activity.SetTag("operational_state", state);
+        if (correlation.ProviderNotificationKey is not null) activity.SetTag("notification_key", correlation.ProviderNotificationKey);
+        if (attempt > 0) activity.SetTag("attempt", attempt);
+        if (correlation.OrderId is { } order) activity.SetTag("order_id", order.ToString());
+        if (correlation.MessageId is { } message) activity.SetTag("message_id", message.ToString());
+        if (correlation.OperationId is { } operationId) activity.SetTag("operation_id", operationId.ToString());
+        if (correlation.QuoteVersion is > 0) activity.SetTag("quote_version", correlation.QuoteVersion);
+        if (correlation.ChargeId is { } charge) activity.SetTag("charge_id", charge.ToString());
+        activity.SetStatus(technical ? ActivityStatusCode.Error : ActivityStatusCode.Ok,
+            technical ? "Falha tecnica na operacao." : null);
+    }
+
+    private static void RecordLog(ILogger? logger, string operation, string outcome, string state, int attempt,
+        Correlation correlation, bool technical)
+    {
+        var level = technical ? LogLevel.Warning : LogLevel.Information;
+        if (logger?.IsEnabled(level) != true) return;
+        logger.Log(level, new EventId(2070),
+            "Operação {Operation}: {Outcome}, estado {OperationalState}, tentativa {Attempt}. OS {OrderId}, mensagem {MessageId}, operação {OperationId}, versão {QuoteVersion}, cobrança {ChargeId}, notificação {NotificationKey}.",
+            operation, outcome, state, attempt, correlation.OrderId, correlation.MessageId,
+            correlation.OperationId, correlation.QuoteVersion, correlation.ChargeId, correlation.ProviderNotificationKey);
     }
 
     internal static void Outbox(string state, int attempt, Guid? orderId, Guid messageId, ILogger? logger = null) =>
@@ -76,5 +95,5 @@ internal static class OperationSignals
         {
             "FAILED" => "failed", "PENDING" => "retry_scheduled",
             "PUBLISHED" when attempt > 1 => "recovered", "PUBLISHED" => "succeeded", _ => "lease_lost"
-        }, State(state) ? state : "none", attempt, orderId, messageId, logger: logger);
+        }, State(state) ? state : "none", attempt, new(orderId, messageId), logger);
 }

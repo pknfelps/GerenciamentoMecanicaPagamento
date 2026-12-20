@@ -33,23 +33,33 @@ internal sealed class DynamoDbQuoteWaitReader(IAmazonDynamoDB client, string tab
                 var id = ReadId(candidate["order_id"]);
                 var version = ReadInteger(candidate["version"]);
                 if (version <= 0 || !seen.Add((id, version))) continue;
-                // Discard an already-decided entry while its GSI deletion is still propagating.
-                var response = await client.GetItemAsync(new GetItemRequest
-                {
-                    TableName = table, Key = new() { ["order_id"] = Id(id), ["version"] = Number(version) },
-                    ConsistentRead = true, ProjectionExpression = "#status, issued_at, #decision.#recorded",
-                    ExpressionAttributeNames = new() { ["#status"] = "status", ["#decision"] = "decision", ["#recorded"] = "recorded_at" }
-                }, cancellationToken);
-                var item = response.Item;
-                if (item is not { Count: > 0 } || item.GetValueOrDefault("status")?.S != Partition || item.ContainsKey("decision")) continue;
-                var issued = ReadTimestamp(item["issued_at"]);
-                if (issued == DateTimeOffset.MinValue || issued == DateTimeOffset.MaxValue)
-                    throw new InvalidOperationException("Data de emissão inválida na versão do orçamento.");
+                var issued = await ReadAwaitingIssuedAtAsync(id, version, cancellationToken);
+                if (issued is null) continue;
+
                 count++;
                 if (oldest is null || issued < oldest) oldest = issued;
             }
             cursor = page.LastEvaluatedKey;
         } while (cursor is { Count: > 0 });
         return new(count, oldest, clock.GetUtcNow());
+    }
+
+    private async Task<DateTimeOffset?> ReadAwaitingIssuedAtAsync(Guid orderId, int version, CancellationToken cancellationToken)
+    {
+        // Discard an already-decided entry while its GSI deletion is still propagating.
+        var response = await client.GetItemAsync(new GetItemRequest
+        {
+            TableName = table, Key = new() { ["order_id"] = Id(orderId), ["version"] = Number(version) },
+            ConsistentRead = true, ProjectionExpression = "#status, issued_at, #decision.#recorded",
+            ExpressionAttributeNames = new() { ["#status"] = "status", ["#decision"] = "decision", ["#recorded"] = "recorded_at" }
+        }, cancellationToken);
+        var item = response.Item;
+        if (item is not { Count: > 0 } || item.GetValueOrDefault("status")?.S != Partition || item.ContainsKey("decision"))
+            return null;
+
+        var issued = ReadTimestamp(item["issued_at"]);
+        if (issued == DateTimeOffset.MinValue || issued == DateTimeOffset.MaxValue)
+            throw new InvalidOperationException("Data de emissão inválida na versão do orçamento.");
+        return issued;
     }
 }

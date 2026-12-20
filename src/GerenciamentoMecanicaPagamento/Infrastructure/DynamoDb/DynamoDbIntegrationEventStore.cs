@@ -188,7 +188,7 @@ internal sealed class DynamoDbIntegrationEventStore(IAmazonDynamoDB client, stri
                     {
                         "FAILED" => "failed", "PENDING" when item.CycleAttemptCount == 0 => "resumed",
                         "PENDING" => "retry_scheduled", _ when item.AttemptCount > 1 => "recovered", _ => "succeeded"
-                    }, state, item.AttemptCount, chargeId: item.ChargeId, logger: logger, notificationKey: item.EventKey);
+                    }, state, item.AttemptCount, new(ChargeId: item.ChargeId, ProviderNotificationKey: item.EventKey), logger);
             }
             return item;
         }

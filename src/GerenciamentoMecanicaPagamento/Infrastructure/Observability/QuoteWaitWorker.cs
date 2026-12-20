@@ -34,6 +34,9 @@ internal sealed class QuoteWaitWorker(IQuoteWaitReader reader, QuoteWaitTelemetr
                 await Task.Delay(TimeSpan.FromSeconds(30), clock, stoppingToken);
             }
         }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // The worker is stopping; cancellation of the delay or refresh is expected.
+        }
     }
 }

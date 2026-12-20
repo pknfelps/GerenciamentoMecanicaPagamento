@@ -128,9 +128,9 @@ public sealed partial class ServiceTelemetryTests
         builder.AddServiceObservability(Service);
         builder.Services.AddHttpClient("dependency");
         await using var app = builder.Build();
-        app.MapGet("/telemetry/{id}", async (IHttpClientFactory clients, ILogger<ServiceTelemetryTests> logger) =>
+        app.MapGet("/telemetry/{id}", async (string id, IHttpClientFactory clients, ILogger<ServiceTelemetryTests> logger) =>
         {
-            Activity.Current!.SetTag("url.full", Private);
+            Activity.Current!.SetTag("url.full", id);
             Activity.Current.SetBaggage("secret", Private);
             Activity.Current.AddEvent(new ActivityEvent("exception", tags: new ActivityTagsCollection { { "exception.message", Private } }));
             logger.LogError(new InvalidOperationException(Private), "Document {Document} Token {Token}", Private, Private);
