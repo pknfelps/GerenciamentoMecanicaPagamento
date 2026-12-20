@@ -2,6 +2,12 @@
 
 Serviço responsável pelas versões de orçamento, decisões do cliente, cobranças, tentativas de pagamento e registros de notificações do provedor.
 
+## Topologia e propriedade
+
+[Topologia e propriedade dos recursos da Fase 4](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/c46a44eff6b198a08edb62f0ee91141c5872dcda/docs/arquitetura/topologia.md).
+
+Este repositório mantém o workload de `pagamento`, cinco tabelas DynamoDB, índices `ChargesByOrder`, `OutboxWork` e `NotificationWork`, entrada SQS e DLQ. Não usa PostgreSQL. Infraestrutura mantém cluster, namespace, Pod Identity, referências de permissões e ingresso; o serviço opera sua imagem, dados e consumidores.
+
 ## Participação na Saga
 
 Pagamento emite a versão a partir da reserva bloqueada e publica a emissão e a decisão do cliente. A cobrança começa após `ReservationCompleted`. O crédito verificado gera `PaymentConfirmed`, e o encerramento de uma emissão inviável gera `CompensateQuote`.
@@ -121,3 +127,8 @@ O consumidor usa long polling e confirma a mensagem após aplicar a transação 
 Configure `CatalogStock__BaseUrl` com a URL base HTTPS de Catálogo e Estoque e `CatalogStock__ServiceAccountTokenFile` com o caminho absoluto do token projetado da ServiceAccount de Pagamento para a audiência `mecanica:catalogo-estoque`. O consumidor consulta `GET /internal/reservations/{order_id}` com timeout de dois segundos e lê o token a cada chamada.
 
 Ao consumir `GenerateQuote`, Pagamento exige a reserva da mesma OS em `LOCKED` com o bloqueio da mensagem. A transação de emissão grava a versão, a confirmação `QuoteIssued` na outbox e o recibo da mensagem. Reentregas recuperam a emissão registrada sem reler a reserva. Falhas de leitura ou bloqueios divergentes seguem a política de reentrega da fila.
+
+
+## Descarte
+
+O fluxo manual de remoção de workloads e recursos próprios está descrito em [Descarte do ambiente](deploy/DESTROY.md).
