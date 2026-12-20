@@ -1,3 +1,4 @@
+using GerenciamentoMecanica.Observability;
 using GerenciamentoMecanica.OutboxTesting;
 using Amazon.DynamoDBv2.Model;
 using Amazon.Runtime;
@@ -13,6 +14,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using static GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb.DynamoDbAttributes;
 
+using GerenciamentoMecanica.SignalTesting;
 namespace GerenciamentoMecanicaPagamento.Tests;
 
 [NonParallelizable]
@@ -42,6 +44,7 @@ public sealed partial class DynamoDbOutboxTests : DynamoDbLocalTests
     [Test]
     public async Task StopsAfterFiveUnconfirmedSendsAndResumesTheSameRecord()
     {
+        using var signals = new SignalRecording();
         var id = await SeedAsync();
         using var sqs = new ControlledSqs();
         var publisher = Publisher(sqs);
@@ -61,6 +64,9 @@ public sealed partial class DynamoDbOutboxTests : DynamoDbLocalTests
             }
         }
 
+        Assert.That(signals.Count(OperationSignals.TerminalFailures, "outbox.publish"), Is.EqualTo(1));
+        Assert.That(signals.Count(OperationSignals.Events, "outbox.publish", "retry_scheduled"), Is.EqualTo(4));
+        signals.Evidence("outbox-exhausted-once");
         Assert.That(await store.ResumeAsync(Guid.NewGuid(), default), Is.False);
         Assert.That(await store.ResumeAsync(id, default), Is.True);
         Assert.That(await store.ResumeAsync(id, default), Is.False);
@@ -113,6 +119,7 @@ public sealed partial class DynamoDbOutboxTests : DynamoDbLocalTests
     [Test]
     public async Task AnInterruptedAttemptCanBeReacquiredAndTheExpiredLastAttemptBecomesRecoverable()
     {
+        using var signals = new SignalRecording();
         var id = await SeedAsync();
         var originalParent = (await ReadAsync())["trace_parent"].S;
         var first = await store.TryAcquireNextAsync(default);
@@ -135,6 +142,9 @@ public sealed partial class DynamoDbOutboxTests : DynamoDbLocalTests
         var failed = await ReadAsync();
         Assert.That((failed["status"].S, failed["last_error_code"].S),
             Is.EqualTo(("FAILED", "PrazoDaUltimaTentativaExpirado")));
+        Assert.That(await store.TryAcquireNextAsync(default), Is.Null);
+        Assert.That(signals.Count(OperationSignals.TerminalFailures, "outbox.publish"), Is.EqualTo(1));
+        signals.Evidence("outbox-expired-fifth-lease");
         Assert.That(await store.ResumeAsync(id, default), Is.True);
     }
 

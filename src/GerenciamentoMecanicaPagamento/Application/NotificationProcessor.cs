@@ -14,7 +14,7 @@ internal sealed class NotificationProcessor(IIntegrationEventStore events, IPaym
         if (item?.ProcessingToken is not Guid token)
             return;
 
-        var lease = new NotificationLease(item.EventKey, token);
+        var lease = new NotificationLease(item.EventKey, token, item.AttemptCount);
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budget.CancelAfter(TimeSpan.FromSeconds(30));
         try

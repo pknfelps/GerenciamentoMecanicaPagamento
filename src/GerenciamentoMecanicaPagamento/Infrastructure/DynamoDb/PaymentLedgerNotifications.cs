@@ -1,4 +1,5 @@
 using Amazon.DynamoDBv2.Model;
+using GerenciamentoMecanica.Observability;
 using GerenciamentoMecanicaPagamento.Application;
 using GerenciamentoMecanicaPagamento.Domain;
 
@@ -69,7 +70,13 @@ internal sealed partial class DynamoDbPaymentLedger
             writes.Add(outbox);
 
         if (await CommitAsync(writes, cancellationToken, includesOutbox: outbox is not null))
+        {
+            if (lease is not null)
+                OperationSignals.Record("webhook.process", errorCode is null ? lease.AttemptCount > 1 ? "recovered" : "succeeded" : "failed",
+                    errorCode is null ? "PROCESSED" : "FAILED", lease.AttemptCount, orderId: charge.OrderId,
+                    quoteVersion: charge.QuoteVersion, chargeId: charge.ChargeId, logger: logger, notificationKey: lease.EventKey);
             return ObservationWrite.Committed;
+        }
         if (lease is null)
             return ObservationWrite.Retry;
 

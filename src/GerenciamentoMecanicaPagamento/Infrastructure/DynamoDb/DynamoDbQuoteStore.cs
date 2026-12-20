@@ -8,7 +8,7 @@ using static GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb.DynamoDbAttr
 namespace GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb;
 
 internal sealed partial class DynamoDbQuoteStore(IAmazonDynamoDB client, string quotesTable, string eventsTable,
-    QuoteWaitTelemetry? telemetry = null) : IQuoteStore
+    QuoteWaitTelemetry? telemetry = null, ILogger<DynamoDbQuoteStore>? logger = null) : IQuoteStore
 {
     // Version zero is reserved for the conditional write guard, never returned as a quote.
     private const int HeadVersion = 0;

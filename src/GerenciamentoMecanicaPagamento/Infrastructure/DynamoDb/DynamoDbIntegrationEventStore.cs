@@ -1,4 +1,5 @@
 using Amazon.DynamoDBv2;
+using GerenciamentoMecanica.Observability;
 using Amazon.DynamoDBv2.Model;
 using GerenciamentoMecanicaPagamento.Application;
 using GerenciamentoMecanicaPagamento.Domain;
@@ -6,7 +7,7 @@ using static GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb.DynamoDbAttr
 
 namespace GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb;
 
-internal sealed class DynamoDbIntegrationEventStore(IAmazonDynamoDB client, string table, TimeProvider clock) : IIntegrationEventStore
+internal sealed class DynamoDbIntegrationEventStore(IAmazonDynamoDB client, string table, TimeProvider clock, ILogger<DynamoDbIntegrationEventStore>? logger = null) : IIntegrationEventStore
 {
     internal const string WorkIndex = "NotificationWork";
 
@@ -174,7 +175,22 @@ internal sealed class DynamoDbIntegrationEventStore(IAmazonDynamoDB client, stri
                 ExpressionAttributeValues = update.ExpressionAttributeValues,
                 ReturnValues = ReturnValue.ALL_NEW
             }, cancellationToken);
-            return IntegrationEventDocument.Read(response.Attributes);
+            var item = IntegrationEventDocument.Read(response.Attributes);
+            if (item is not null)
+            {
+                var state = item.Status switch
+                {
+                    IntegrationEventStatus.Failed => "FAILED", IntegrationEventStatus.Pending => "PENDING",
+                    IntegrationEventStatus.Processed => "PROCESSED", _ => null
+                };
+                if (state is not null)
+                    OperationSignals.Record("webhook.process", state switch
+                    {
+                        "FAILED" => "failed", "PENDING" when item.CycleAttemptCount == 0 => "resumed",
+                        "PENDING" => "retry_scheduled", _ when item.AttemptCount > 1 => "recovered", _ => "succeeded"
+                    }, state, item.AttemptCount, chargeId: item.ChargeId, logger: logger, notificationKey: item.EventKey);
+            }
+            return item;
         }
         catch (ConditionalCheckFailedException)
         {

@@ -20,8 +20,7 @@ var compensateQuote = args is ["--compensate-quote", ..];
 var commandOnly = resumeOutbox || resumeNotification || replaceCharge || cancelCharge || refundCharge || compensateQuote;
 var builder = WebApplication.CreateBuilder(commandOnly ? [] : args);
 builder.Logging.AddJsonConsole(options => options.IncludeScopes = true);
-if (!commandOnly)
-    builder.AddServiceObservability("mecanica-pagamento");
+builder.AddServiceObservability("mecanica-pagamento");
 builder.Services.AddWorkloadAuthorization();
 builder.Services.AddHealthChecks()
     .AddCheck<PaymentStorageHealthCheck>("dynamodb", tags: ["ready"], timeout: TimeSpan.FromSeconds(2));
@@ -32,7 +31,7 @@ if (!commandOnly) builder.Services.AddSingleton<QuoteWaitTelemetry>();
 builder.Services.AddSingleton<IQuoteStore>(services =>
     new DynamoDbQuoteStore(services.GetRequiredService<IAmazonDynamoDB>(),
         GetDynamoSetting("QuotesTable"), GetDynamoSetting("IntegrationEventsTable"),
-        services.GetService<QuoteWaitTelemetry>()));
+        services.GetService<QuoteWaitTelemetry>(), services.GetRequiredService<ILogger<DynamoDbQuoteStore>>()));
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<DynamoDbPaymentLedger>(services =>
@@ -40,18 +39,18 @@ builder.Services.AddSingleton<DynamoDbPaymentLedger>(services =>
         services.GetRequiredService<IQuoteStore>(), services.GetRequiredService<TimeProvider>(),
         new(GetDynamoSetting("ChargesTable"), GetDynamoSetting("OrderChargeStateTable"),
             GetDynamoSetting("PaymentsTable"), GetDynamoSetting("IntegrationEventsTable"),
-            GetDynamoSetting("ChargesByOrderIndex"))));
+            GetDynamoSetting("ChargesByOrderIndex")), services.GetRequiredService<ILogger<DynamoDbPaymentLedger>>()));
 
 builder.Services.AddSingleton<IPaymentLedger>(services => services.GetRequiredService<DynamoDbPaymentLedger>());
 builder.Services.AddSingleton<IPaymentNotificationLedger>(services => services.GetRequiredService<DynamoDbPaymentLedger>());
 builder.Services.AddSingleton<IIntegrationEventStore>(services =>
     new DynamoDbIntegrationEventStore(services.GetRequiredService<IAmazonDynamoDB>(),
-        GetDynamoSetting("IntegrationEventsTable"), services.GetRequiredService<TimeProvider>()));
+        GetDynamoSetting("IntegrationEventsTable"), services.GetRequiredService<TimeProvider>(), services.GetRequiredService<ILogger<DynamoDbIntegrationEventStore>>()));
 
 builder.Services.AddSingleton(services => new DynamoDbInbox(services.GetRequiredService<IAmazonDynamoDB>(),
     GetDynamoSetting("IntegrationEventsTable")));
 builder.Services.AddSingleton(services => new DynamoDbOutboxStore(services.GetRequiredService<IAmazonDynamoDB>(),
-    GetDynamoSetting("IntegrationEventsTable"), services.GetRequiredService<TimeProvider>()));
+    GetDynamoSetting("IntegrationEventsTable"), services.GetRequiredService<TimeProvider>(), services.GetRequiredService<ILogger<DynamoDbOutboxStore>>()));
 if (!commandOnly || replaceCharge || cancelCharge)
 {
     OrderCustomerHttpAccess.Register(builder.Services, builder.Configuration);
@@ -83,6 +82,7 @@ builder.Services.AddPublicOpenApi();
 await using var app = builder.Build();
 if (commandOnly)
 {
+    using var commandTelemetry = new CommandTelemetry(app.Services);
     Environment.ExitCode = args[0] switch
     {
         "--resume-outbox" => await OutboxRegistration.ResumeAsync(args, app.Services),

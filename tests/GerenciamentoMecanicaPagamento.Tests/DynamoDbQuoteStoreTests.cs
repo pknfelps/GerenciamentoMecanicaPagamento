@@ -1,3 +1,5 @@
+using GerenciamentoMecanica.Observability;
+using GerenciamentoMecanica.SignalTesting;
 using System.Diagnostics;
 using Amazon.DynamoDBv2.Model;
 using GerenciamentoMecanicaPagamento.Application;
@@ -243,6 +245,23 @@ public sealed class DynamoDbQuoteStoreTests : DynamoDbLocalTests
         Assert.That(await store.TryCloseIssueAsync(competing.OrderId, competing.OperationId, scenario.Clock.Now, default), Is.Null);
         Assert.That((await store.FindAsync(issue.OrderId, issue.QuoteVersion, default))?.LockOperationId,
             Is.EqualTo(issue.OperationId));
+    }
+
+    [Test]
+    public async Task CommittedCompensationRequestIsObservedOnceDespiteReplay()
+    {
+        using var signals = new SignalRecording();
+        var scenario = new Scenario(store);
+        var issue = scenario.Issue(1);
+        Assert.That(await store.RegisterIssueRequestAsync(issue, default), Is.EqualTo(QuoteIssueStatus.Pending));
+        var first = await store.TryCloseIssueAsync(issue.OrderId, issue.OperationId, scenario.Clock.Now, default);
+        Assert.That(first, Is.Not.Null);
+        Assert.That(await store.TryCloseIssueAsync(issue.OrderId, issue.OperationId, scenario.Clock.Now, default), Is.EqualTo(first));
+        Assert.That(signals.Count(OperationSignals.Events, "quote.compensate", "compensation_requested"), Is.EqualTo(1));
+        var span = signals.Spans.Single();
+        Assert.That(span.GetTagItem("operation_id"), Is.EqualTo(issue.OperationId.ToString()));
+        Assert.That(span.GetTagItem("quote_version"), Is.EqualTo(1));
+        signals.Evidence("quote-compensation-request-replayed");
     }
 
     private async Task<Dictionary<string, AttributeValue>> GetEventAsync(IssueQuoteRequest issue, string action) =>

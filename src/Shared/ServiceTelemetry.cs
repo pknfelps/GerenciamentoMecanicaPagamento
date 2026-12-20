@@ -64,7 +64,7 @@ internal static class ServiceTelemetry
                 .AddProcessor(new SafeTraceProcessor())
                 .AddOtlpExporter(options => Configure(options, settings, "traces")))
             .WithMetrics(metrics => metrics
-                .AddMeter("Microsoft.AspNetCore.Hosting", "System.Runtime", "Npgsql", "Mecanica.Integrations", "Mecanica.Quotes")
+                .AddMeter("Microsoft.AspNetCore.Hosting", "System.Runtime", "Npgsql", "Mecanica.Operations", "Mecanica.Integrations", "Mecanica.Quotes")
                 .AddView("http.*", new MetricStreamConfiguration
                 {
                     TagKeys = ["http.request.method", "http.route", "http.response.status_code", "network.protocol.version", "error.type"]
@@ -72,6 +72,7 @@ internal static class ServiceTelemetry
                 .AddView("db.*", new MetricStreamConfiguration { TagKeys = ["db.system.name", "db.operation.name", "error.type"] })
                 .AddView("mecanica.integrations.*", new MetricStreamConfiguration { TagKeys = ["integration", "operation", "purpose", "outcome"] })
                 .AddView(QuoteMetricView)
+                .AddView("mecanica.operations.*", new MetricStreamConfiguration { TagKeys = ["operation", "outcome", "operational_state"] })
                 .SetExemplarFilter(ExemplarFilterType.AlwaysOff)
                 .AddOtlpExporter((options, reader) =>
                 {
@@ -139,9 +140,15 @@ internal static class ServiceTelemetry
             if (key is "order_id" or "message_id" or "operation_id" or "charge_id" &&
                 Guid.TryParse(pair.Value?.ToString(), out var id))
                 fields[key] = id.ToString();
+            else if (key == "notification_key" && OperationSignals.NotificationKey(pair.Value as string)) fields[key] = pair.Value;
+            else if (key == "operation" && OperationSignals.Operation(pair.Value as string)) fields[key] = pair.Value;
+            else if (key == "outcome" && OperationSignals.Outcome(pair.Value as string)) fields[key] = pair.Value;
+            else if (key == "operational_state" && OperationSignals.State(pair.Value as string)) fields[key] = pair.Value;
+            else if (key == "attempt" && pair.Value is int count && count > 0) fields[key] = count;
             else if (key == "quote_version" && int.TryParse(pair.Value?.ToString(), out var version) && version > 0)
                 fields[key] = version;
             else if (key == "outcome" && pair.Value is string outcome && outcome is "approved" or "rejected" or "changes_requested" or "failure") fields[key] = outcome;
+            else if (key == "notification_key" && OperationSignals.NotificationKey(pair.Value as string)) fields[key] = pair.Value;
             else if (key == "operation" && pair.Value is string operation && operation is "record_decision" or "collect_waiting") fields[key] = operation;
             else if (key == "wait_seconds" && pair.Value is double seconds && double.IsFinite(seconds) && seconds >= 0) fields[key] = seconds;
             else if (key is "issued_at" or "decided_at" && pair.Value is DateTime { Kind: DateTimeKind.Utc } at && at != DateTime.MinValue && at != DateTime.MaxValue) fields[key] = at;
@@ -238,6 +245,8 @@ internal sealed class SafeTraceProcessor : BaseProcessor<Activity>
     {
         var quote = activity.Source.Name == "Mecanica.Quotes" && activity.Kind == ActivityKind.Internal;
         var quoteFields = quote ? ServiceTelemetry.LogFields(activity.TagObjects, null) : [];
+        var operational = activity.Source.Name == OperationSignals.MeterName && activity.Kind == ActivityKind.Internal;
+        var operationalFields = operational ? ServiceTelemetry.LogFields(activity.TagObjects, null) : [];
         var database = activity.Source.Name == "Npgsql";
         var method = ServiceTelemetry.Method(activity.GetTagItem("http.request.method") as string);
         var status = activity.GetTagItem("http.response.status_code");
@@ -254,6 +263,11 @@ internal sealed class SafeTraceProcessor : BaseProcessor<Activity>
         {
             activity.DisplayName = "quote decision";
             foreach (var field in quoteFields) activity.SetTag(field.Key, field.Value);
+        }
+        else if (operational)
+        {
+            activity.DisplayName = "operation result";
+            foreach (var field in operationalFields) activity.SetTag(field.Key, field.Value);
         }
         else if (outbox)
         {

@@ -79,3 +79,8 @@ Para repetir a verificação, iniciar Docker e preparar o perfil SQS local de In
 ## Espera por decisão — REQ-10-06
 
 O [guia de espera por orçamento](observabilidade-espera-orcamento.md) descreve volume, idade, defasagem da coleta, duração por versão/resultado, índice e IAM restritos, dimensões fechadas e consultas de referência. A [evidência local](evidencias/req-10-06.md) distingue a verificação completa em Docker do aceite integrado da próxima subida.
+
+
+## Extensão REQ-10-07
+
+O meter `Mecanica.Operations` e o evento de log 2070 observam resultados operacionais após as confirmações persistentes. O sanitizador preserva operação, resultado, estado e tentativa validados, além dos identificadores técnicos conhecidos. [Contrato e limites](observabilidade-falhas.md).

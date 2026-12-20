@@ -1,4 +1,5 @@
 using Amazon.DynamoDBv2.Model;
+using GerenciamentoMecanica.Observability;
 using GerenciamentoMecanicaPagamento.Application;
 using GerenciamentoMecanicaPagamento.Domain;
 using static GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb.DynamoDbAttributes;
@@ -105,7 +106,11 @@ internal sealed partial class DynamoDbQuoteStore
             outbox
         ], cancellationToken);
         if (closed)
+        {
+            OperationSignals.Record("quote.compensate", "compensation_requested", orderId: orderId,
+                messageId: messageId, operationId: operationId, quoteVersion: issue.Version, logger: logger);
             return new(new(orderId, issue.Version, operationId), messageId);
+        }
 
         return RecoverClosure(await ReadIssueAsync(key, cancellationToken), orderId, operationId);
     }
