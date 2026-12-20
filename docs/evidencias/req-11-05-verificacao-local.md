@@ -78,3 +78,22 @@ A suíte BDD central de Infraestrutura teve **12 aprovados e dois ignorados** po
 Faltam cenários BDD pelo Gateway, identidade/ingresso reais, release com relatórios/OpenAPI preservados e deploy Hom da versão com SHA/digest/execução/rollout. A correção de um pacote não certifica a segurança de todos os runtimes/imagens do ambiente. Postman/Swagger seguem REQ-11-09/REQ-11-10. A REQ-11-05 permanece **em revisão**, sem declarar conclusão integral ou aceite desses itens.
 
 Não houve push, PR, acompanhamento de CI ou operação AWS. Próxima tarefa executável localmente: REQ-11-07, índice de contratos SQS, cujas dependências REQ-11-06 e REQ-03-01 estão concluídas.
+
+## Revisão do PR #19 — 20/12/2026
+
+O [Quality Gate do PR #19](https://sonarcloud.io/dashboard?id=pknfelps_GerenciamentoMecanicaPagamento&pullRequest=19) reportou cobertura de código novo de 0% e classificação B de segurança. A análise classificou o ensaio Python, anteriormente em `local/verify.py`, como código de produção sem relatório de cobertura Python. As anotações apontaram também método de logging vazio, complexidade de `main`, HTTP e repetição de literal.
+
+O ensaio foi movido para `tests/GerenciamentoMecanicaPagamento.Tests/LocalVerification/verify.py`, reconhecido pelo MSBuild como item do projeto com `IsTestProject=true`. Foram extraídas as etapas de preparação, execução, consulta e limpeza, com fechamento em ordem inversa, literal único do nome do relatório e validação estrita do endpoint Docker em 127.0.0.1 e porta válida. As referências continuam em HTTPS com CA temporária. A configuração e os limites do Quality Gate foram preservados.
+
+Validações no checkout do PR (base `645c9c4`, com a correção local):
+
+| Verificação | Resultado |
+| --- | --- |
+| Build Release com `SagaIntegration=true` e `BddMercadoPago=true` | Aprovado, zero erros e avisos. |
+| Suíte .NET completa, sem filtros, com ambos os perfis | **280 aprovados, zero falhos e zero ignorados**. |
+| Cobertura de produção | **2.627/3.086 linhas, 85,13%**. |
+| Testes Python de validação do endpoint | **2 aprovados**, nove mapeamentos exercitados. |
+| Ensaio financeiro no caminho atualizado | Probes startup/live/ready **200/Healthy**, consulta Customer **200**, sem Bearer **401**, versão 1, total 20 BRL. Limpeza de host, referências, container e arquivos temporários confirmada. |
+| Perfil SQS local | Smoke de filas, DLQ e redrive aprovado. Recursos locais encerrados após os testes. |
+
+Os comandos atualizados para o ensaio e os testes Python constam no README. A cobertura e o TRX foram preservados em `artifacts/pr-19/`, e o relatório do ensaio em `artifacts/local-payment/`, ambos ignorados pelo Git. O resultado do novo Quality Gate depende da análise do commit publicado. Os aceites de Hom e release permanecem pendentes.

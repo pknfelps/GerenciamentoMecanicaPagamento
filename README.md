@@ -66,15 +66,21 @@ Pré-requisitos: SDK .NET 10, Docker Linux iniciado (`docker info` deve responde
 ```powershell
 dotnet restore GerenciamentoMecanicaPagamento.slnx
 dotnet build GerenciamentoMecanicaPagamento.slnx -c Release
-python local/verify.py
+python tests/GerenciamentoMecanicaPagamento.Tests/LocalVerification/verify.py
 if ($LASTEXITCODE -ne 0) { throw 'Falha no ensaio local de Pagamento.' }
 ```
 
-O [ensaio local](local/verify.py) cria DynamoDB Local **3.3.2** descartável, cinco tabelas/três índices e uma proposta `AWAITING_DECISION`, versão 1, R$ 20,00/BRL. Sobe o host real de Pagamento em HTTP loopback/porta dinâmica e referências HTTPS simuladas de OS/Atendimento, com CA temporária e validação TLS. O cadastro ativo/titularidade são fixtures; não certificam TokenReview ou serviços reais. Não emite cobrança nem avança Saga.
+O ensaio é um teste de integração manual e está no projeto de testes, para que a análise SonarQube o classifique como código de teste. O HTTP do DynamoDB Local é limitado ao endereço literal 127.0.0.1 e usa credenciais fictícias. O [ensaio local](tests/GerenciamentoMecanicaPagamento.Tests/LocalVerification/verify.py) cria DynamoDB Local **3.3.2** descartável, cinco tabelas/três índices e uma proposta `AWAITING_DECISION`, versão 1, R$ 20,00/BRL. Sobe o host real de Pagamento em HTTP loopback/porta dinâmica e referências HTTPS simuladas de OS/Atendimento, com CA temporária e validação TLS. O cadastro ativo/titularidade são fixtures; não certificam TokenReview ou serviços reais. Não emite cobrança nem avança Saga.
+
+Para verificar a validação do endereço do emulador, execute:
+
+```powershell
+python -B -m unittest discover -s tests/GerenciamentoMecanicaPagamento.Tests/LocalVerification -p 'test_*.py' -v
+```
 
 Resultado esperado: código de saída zero, probes startup/live/ready **200/Healthy**, consulta financeira com Customer **200**, orçamento versão 1/total 20/BRL e mesma consulta sem Bearer **401**. O script encerra host/referências/container e remove CA, chave privada e tokens temporários ao terminar, preservando `artifacts/local-payment/verification.json` e `host.log` fora do Git.
 
-Para consultar manualmente, use `python local/verify.py --serve`. Em outro terminal, na raiz do repositório:
+Para consultar manualmente, use `python tests/GerenciamentoMecanicaPagamento.Tests/LocalVerification/verify.py --serve`. Em outro terminal, na raiz do repositório:
 
 ```powershell
 $paymentDemo = Get-Content -Raw artifacts/local-payment/verification.json | ConvertFrom-Json
