@@ -5,7 +5,7 @@ namespace GerenciamentoMecanicaPagamento.Application;
 public sealed record ProviderNotification(string EventKey, string Provider, string? ProviderEventId,
     string ResourceType, string ResourceId, string Action);
 
-public sealed record NotificationLease(string EventKey, Guid ProcessingToken);
+public sealed record NotificationLease(string EventKey, Guid ProcessingToken, int AttemptCount = 0);
 
 public interface IIntegrationEventStore
 {

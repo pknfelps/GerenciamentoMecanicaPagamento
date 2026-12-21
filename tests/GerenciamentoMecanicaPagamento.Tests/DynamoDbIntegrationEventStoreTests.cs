@@ -1,3 +1,5 @@
+using GerenciamentoMecanica.Observability;
+using GerenciamentoMecanica.SignalTesting;
 using Amazon.DynamoDBv2.Model;
 using GerenciamentoMecanicaPagamento.Application;
 using GerenciamentoMecanicaPagamento.Domain;
@@ -9,6 +11,7 @@ using System.Net.Http.Json;
 
 namespace GerenciamentoMecanicaPagamento.Tests;
 
+[NonParallelizable]
 public sealed class DynamoDbIntegrationEventStoreTests : DynamoDbLocalTests
 {
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(1);
@@ -27,6 +30,26 @@ public sealed class DynamoDbIntegrationEventStoreTests : DynamoDbLocalTests
             new(ChargesTable, OrderChargeStateTable, PaymentsTable, EventsTable, ChargesByOrder));
         ledger = paymentLedger;
         notifications = paymentLedger;
+    }
+
+    [Test]
+    public async Task FailureBeforeChargeIdentificationRetainsTheTechnicalNotificationKeyOnlyInLogsAndTraces()
+    {
+        using var signals = new SignalRecording();
+        var key = "mercado-pago:event:" + DateTimeOffset.UtcNow.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var notice = new ProviderNotification(key, "mercado-pago", null, "order", "ORDTEST", "order.updated");
+        await events.RegisterAsync(notice);
+        var item = (await events.TryAcquireAsync(key, LeaseDuration))!;
+        Assert.That(await events.TryFailAsync(Lease(item), "verification_unavailable", false), Is.True);
+        var span = signals.Spans.Single();
+        new SafeTraceProcessor().OnEnd(span);
+        Assert.That(span.GetTagItem("notification_key"), Is.EqualTo(key));
+        Assert.That(signals.Count(OperationSignals.TerminalFailures, "webhook.process"), Is.EqualTo(1));
+        Assert.That(signals.Samples.SelectMany(x => x.Tags.Values).Any(x => Equals(x, key)), Is.False);
+        Assert.That(ServiceTelemetry.LogFields([new("notification_key", "mercado-pago:event:PRIVATE_TOKEN")], null), Is.Empty);
+        Assert.That(OperationSignals.NotificationKey("mercado-pago:order:ORD123:order.updated:2"), Is.True);
+        Assert.That(OperationSignals.NotificationKey("mercado-pago:order:cliente@example.invalid:order.updated:2"), Is.False);
+        signals.Evidence("webhook-failed-before-charge-correlation");
     }
 
     [Test]
@@ -58,6 +81,7 @@ public sealed class DynamoDbIntegrationEventStoreTests : DynamoDbLocalTests
     [Test]
     public async Task LeaseIsExclusiveAndCannotBeUsedAfterItsDeadlineOrAfterTakeover()
     {
+        using var signals = new SignalRecording();
         var original = await events.RegisterAsync(Notice("resource-fallback") with { ProviderEventId = null });
         var candidates = await Task.WhenAll(Enumerable.Range(0, 8)
             .Select(_ => events.TryAcquireAsync(original.EventKey, LeaseDuration)));
@@ -90,12 +114,16 @@ public sealed class DynamoDbIntegrationEventStoreTests : DynamoDbLocalTests
             Assert.That(completed.ProcessingToken, Is.Null);
             Assert.That(completed.LeaseExpiresAt, Is.Null);
         });
+        Assert.That(signals.Count(OperationSignals.TerminalFailures, "webhook.process"), Is.Zero);
+        Assert.That(signals.Count(OperationSignals.Events, "webhook.process", "recovered"), Is.EqualTo(1));
+        signals.Evidence("webhook-recovered-no-false-failure");
         Assert.That(await events.TryAcquireAsync(original.EventKey, LeaseDuration, resumeFailed: true), Is.Null);
     }
 
     [Test]
     public async Task RetryAndManualResumePreserveAttemptsAndLastErrorOnTheSameRecord()
     {
+        using var signals = new SignalRecording();
         var original = await events.RegisterAsync(Notice("resource-2"));
         var first = (await events.TryAcquireAsync(original.EventKey, LeaseDuration))!;
         var charge = Guid.NewGuid();
@@ -111,6 +139,9 @@ public sealed class DynamoDbIntegrationEventStoreTests : DynamoDbLocalTests
         var next = (await events.TryAcquireAsync(original.EventKey, LeaseDuration))!;
         Assert.That(await events.TryFailAsync(Lease(next), "provider_unavailable", retryable: false), Is.True);
         Assert.That(await events.TryAcquireAsync(original.EventKey, LeaseDuration), Is.Null);
+        Assert.That(signals.Count(OperationSignals.TerminalFailures, "webhook.process"), Is.EqualTo(1));
+        Assert.That(signals.Count(OperationSignals.Events, "webhook.process", "retry_scheduled"), Is.EqualTo(1));
+        signals.Evidence("webhook-retry-and-failed");
         var manual = (await events.TryAcquireAsync(original.EventKey, LeaseDuration, resumeFailed: true))!;
         Assert.That(await events.TryCompleteAsync(Lease(manual), Guid.NewGuid()), Is.False);
         Assert.That(await events.TryCompleteAsync(Lease(manual)), Is.True);
@@ -313,6 +344,7 @@ public sealed class DynamoDbIntegrationEventStoreTests : DynamoDbLocalTests
     [Test]
     public async Task ProcessorRetriesAtIncreasingIntervalsAndCanResumeTheSameNotification()
     {
+        using var signals = new SignalRecording();
         var charge = await CreateChargeAsync();
         var provider = new StubProvider(Credit(charge)) { Unavailable = true };
         var order = new OrderStateReader(new("WaitingForPayment", charge.QuoteVersion));
@@ -334,6 +366,8 @@ public sealed class DynamoDbIntegrationEventStoreTests : DynamoDbLocalTests
             clock.Advance(TimeSpan.FromSeconds(1 << (attempt - 1)));
         }
 
+        Assert.That(signals.Count(OperationSignals.TerminalFailures, "webhook.process"), Is.EqualTo(1));
+        Assert.That(signals.Count(OperationSignals.Events, "webhook.process", "retry_scheduled"), Is.EqualTo(4));
         Assert.That(await events.TryResumeAsync(notice.EventKey), Is.True);
         Assert.That(await events.TryResumeAsync(notice.EventKey), Is.False);
         provider.Unavailable = false;
@@ -345,6 +379,8 @@ public sealed class DynamoDbIntegrationEventStoreTests : DynamoDbLocalTests
         Assert.That((await ledger.FindChargeAsync(charge.ChargeId))!.Status, Is.EqualTo(ChargeStatus.Paid));
         Assert.That((await ReadEventItemAsync(ConfirmationKey(charge)))["message"].M["message_type"].S, Is.EqualTo("PaymentConfirmed"));
 
+        Assert.That(signals.Count(OperationSignals.Events, "webhook.process", "recovered"), Is.EqualTo(1));
+        signals.Evidence("webhook-processor-recovered");
         var confirmation = await ReadEventItemAsync(ConfirmationKey(charge));
         var repeated = Notice(charge.Provider.ResourceId!);
         await events.RegisterAsync(repeated);
@@ -390,6 +426,7 @@ public sealed class DynamoDbIntegrationEventStoreTests : DynamoDbLocalTests
     [Test]
     public async Task ExpiredFifthLeaseStopsWithoutAnotherAttempt()
     {
+        using var signals = new SignalRecording();
         var notice = Notice("local-abandoned");
         await events.RegisterAsync(notice);
         for (var attempt = 1; attempt <= 5; attempt++)
@@ -404,6 +441,9 @@ public sealed class DynamoDbIntegrationEventStoreTests : DynamoDbLocalTests
         var failed = (await events.FindAsync(notice.EventKey))!;
         Assert.That(failed.Status, Is.EqualTo(IntegrationEventStatus.Failed));
         Assert.That(failed.AttemptCount, Is.EqualTo(5));
+        Assert.That(await events.TryAcquireAsync(notice.EventKey, LeaseDuration), Is.Null);
+        Assert.That(signals.Count(OperationSignals.TerminalFailures, "webhook.process"), Is.EqualTo(1));
+        signals.Evidence("webhook-expired-fifth-lease");
         Assert.That(await events.FindDueAsync(200), Does.Not.Contain(notice.EventKey));
     }
 

@@ -1,4 +1,5 @@
 using Amazon.DynamoDBv2;
+using GerenciamentoMecanicaPagamento.Infrastructure.Observability;
 using Amazon.DynamoDBv2.Model;
 using GerenciamentoMecanicaPagamento.Application;
 using GerenciamentoMecanicaPagamento.Domain;
@@ -6,7 +7,8 @@ using static GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb.DynamoDbAttr
 
 namespace GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb;
 
-internal sealed partial class DynamoDbQuoteStore(IAmazonDynamoDB client, string quotesTable, string eventsTable) : IQuoteStore
+internal sealed partial class DynamoDbQuoteStore(IAmazonDynamoDB client, string quotesTable, string eventsTable,
+    QuoteWaitTelemetry? telemetry = null, ILogger<DynamoDbQuoteStore>? logger = null) : IQuoteStore
 {
     // Version zero is reserved for the conditional write guard, never returned as a quote.
     private const int HeadVersion = 0;
@@ -95,12 +97,12 @@ internal sealed partial class DynamoDbQuoteStore(IAmazonDynamoDB client, string 
         return WriteAsync(writes, cancellationToken);
     }
 
-    public Task<bool> TryDecideAsync(Quote quote, CancellationToken cancellationToken)
+    public async Task<bool> TryDecideAsync(Quote quote, CancellationToken cancellationToken)
     {
         if (quote.Decision is not { } decision || quote.Version <= HeadVersion)
-            return Task.FromResult(false);
+            return false;
 
-        return WriteAsync(
+        var committed = await WriteAsync(
         [
             new()
             {
@@ -119,7 +121,7 @@ internal sealed partial class DynamoDbQuoteStore(IAmazonDynamoDB client, string 
                     TableName = quotesTable,
                     Key = QuoteKey(quote.OrderId, quote.Version),
                     ConditionExpression = "#status = :awaiting AND attribute_not_exists(decision) AND lock_operation_id = :lock",
-                    UpdateExpression = "SET #status = :decided, decision = :decision",
+                    UpdateExpression = "SET #status = :decided, decision = :decision REMOVE awaiting_partition",
                     ExpressionAttributeNames = new() { ["#status"] = "status" },
                     ExpressionAttributeValues = new()
                     {
@@ -132,6 +134,8 @@ internal sealed partial class DynamoDbQuoteStore(IAmazonDynamoDB client, string 
             },
             QuoteOutbox.Pending(eventsTable, quote)
         ], cancellationToken);
+        if (committed) telemetry?.RecordDecision(quote);
+        return committed;
     }
 
     private Task<bool> WriteAsync(List<TransactWriteItem> writes, CancellationToken cancellationToken) =>

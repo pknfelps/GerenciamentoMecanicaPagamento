@@ -1,3 +1,6 @@
+using GerenciamentoMecanica.Observability;
+using GerenciamentoMecanica.SignalTesting;
+using System.Diagnostics;
 using Amazon.DynamoDBv2.Model;
 using GerenciamentoMecanicaPagamento.Application;
 using GerenciamentoMecanicaPagamento.Domain;
@@ -161,6 +164,7 @@ public sealed class DynamoDbQuoteStoreTests : DynamoDbLocalTests
     [TestCase(true)]
     public async Task FailureToInsertTheEventRollsBackTheQuoteChange(bool deciding)
     {
+        using var creation = new Activity("quote-event").SetIdFormat(ActivityIdFormat.W3C).Start();
         var scenario = new Scenario(store);
         var issue = scenario.Issue(1);
         if (deciding)
@@ -187,10 +191,15 @@ public sealed class DynamoDbQuoteStoreTests : DynamoDbLocalTests
         else
             Assert.That(current, Is.Null);
 
+        var failedOutbox = await Client.GetItemAsync(EventsTable, key, true);
+        Assert.That(failedOutbox.Item.ContainsKey("trace_parent"), Is.False);
         await Client.DeleteItemAsync(EventsTable, key);
         await OperateAsync();
         var afterRetry = await store.FindLatestAsync(scenario.OrderId, default);
         Assert.That(afterRetry!.Status, Is.EqualTo(deciding ? QuoteStatus.Approved : QuoteStatus.AwaitingDecision));
+        var committedOutbox = await Client.GetItemAsync(EventsTable, key, true);
+        Assert.That(committedOutbox.Item["trace_parent"].S, Is.EqualTo(creation.Id));
+        Assert.That(committedOutbox.Item["message"].M.ContainsKey("trace_parent"), Is.False);
     }
 
     [Test]
@@ -236,6 +245,23 @@ public sealed class DynamoDbQuoteStoreTests : DynamoDbLocalTests
         Assert.That(await store.TryCloseIssueAsync(competing.OrderId, competing.OperationId, scenario.Clock.Now, default), Is.Null);
         Assert.That((await store.FindAsync(issue.OrderId, issue.QuoteVersion, default))?.LockOperationId,
             Is.EqualTo(issue.OperationId));
+    }
+
+    [Test]
+    public async Task CommittedCompensationRequestIsObservedOnceDespiteReplay()
+    {
+        using var signals = new SignalRecording();
+        var scenario = new Scenario(store);
+        var issue = scenario.Issue(1);
+        Assert.That(await store.RegisterIssueRequestAsync(issue, default), Is.EqualTo(QuoteIssueStatus.Pending));
+        var first = await store.TryCloseIssueAsync(issue.OrderId, issue.OperationId, scenario.Clock.Now, default);
+        Assert.That(first, Is.Not.Null);
+        Assert.That(await store.TryCloseIssueAsync(issue.OrderId, issue.OperationId, scenario.Clock.Now, default), Is.EqualTo(first));
+        Assert.That(signals.Count(OperationSignals.Events, "quote.compensate", "compensation_requested"), Is.EqualTo(1));
+        var span = signals.Spans.Single();
+        Assert.That(span.GetTagItem("operation_id"), Is.EqualTo(issue.OperationId.ToString()));
+        Assert.That(span.GetTagItem("quote_version"), Is.EqualTo(1));
+        signals.Evidence("quote-compensation-request-replayed");
     }
 
     private async Task<Dictionary<string, AttributeValue>> GetEventAsync(IssueQuoteRequest issue, string action) =>

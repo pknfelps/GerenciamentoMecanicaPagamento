@@ -11,7 +11,7 @@ namespace GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb;
 internal sealed record PaymentTables(string Charges, string OrderChargeState, string Payments, string Events, string ChargesByOrder);
 
 internal sealed partial class DynamoDbPaymentLedger(IAmazonDynamoDB client, IQuoteStore quotes, TimeProvider clock,
-    PaymentTables tables) : IPaymentLedger, IPaymentNotificationLedger
+    PaymentTables tables, ILogger<DynamoDbPaymentLedger>? logger = null) : IPaymentLedger, IPaymentNotificationLedger
 {
     private const int MaxAttempts = 4;
     private const string ProviderName = "mercado-pago";

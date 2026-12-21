@@ -1,3 +1,5 @@
+using GerenciamentoMecanica.Observability;
+using GerenciamentoMecanica.OutboxTesting;
 using Amazon.DynamoDBv2.Model;
 using Amazon.Runtime;
 using Amazon.Runtime.CredentialManagement;
@@ -12,10 +14,11 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using static GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb.DynamoDbAttributes;
 
+using GerenciamentoMecanica.SignalTesting;
 namespace GerenciamentoMecanicaPagamento.Tests;
 
 [NonParallelizable]
-public sealed class DynamoDbOutboxTests : DynamoDbLocalTests
+public sealed partial class DynamoDbOutboxTests : DynamoDbLocalTests
 {
     private readonly TestClock clock = new();
     private DynamoDbOutboxStore store = null!;
@@ -41,6 +44,7 @@ public sealed class DynamoDbOutboxTests : DynamoDbLocalTests
     [Test]
     public async Task StopsAfterFiveUnconfirmedSendsAndResumesTheSameRecord()
     {
+        using var signals = new SignalRecording();
         var id = await SeedAsync();
         using var sqs = new ControlledSqs();
         var publisher = Publisher(sqs);
@@ -60,6 +64,9 @@ public sealed class DynamoDbOutboxTests : DynamoDbLocalTests
             }
         }
 
+        Assert.That(signals.Count(OperationSignals.TerminalFailures, "outbox.publish"), Is.EqualTo(1));
+        Assert.That(signals.Count(OperationSignals.Events, "outbox.publish", "retry_scheduled"), Is.EqualTo(4));
+        signals.Evidence("outbox-exhausted-once");
         Assert.That(await store.ResumeAsync(Guid.NewGuid(), default), Is.False);
         Assert.That(await store.ResumeAsync(id, default), Is.True);
         Assert.That(await store.ResumeAsync(id, default), Is.False);
@@ -112,8 +119,11 @@ public sealed class DynamoDbOutboxTests : DynamoDbLocalTests
     [Test]
     public async Task AnInterruptedAttemptCanBeReacquiredAndTheExpiredLastAttemptBecomesRecoverable()
     {
+        using var signals = new SignalRecording();
         var id = await SeedAsync();
+        var originalParent = (await ReadAsync())["trace_parent"].S;
         var first = await store.TryAcquireNextAsync(default);
+        Assert.That(first!.TraceParent, Is.EqualTo(originalParent));
         Assert.That(first, Is.Not.Null);
         Assert.That(await store.TryAcquireNextAsync(default), Is.Null);
         for (var attempt = 2; attempt <= 5; attempt++)
@@ -122,6 +132,7 @@ public sealed class DynamoDbOutboxTests : DynamoDbLocalTests
             var retry = await store.TryAcquireNextAsync(default);
             Assert.That(retry, Is.Not.Null);
             Assert.That((retry!.MessageId, retry.Attempt), Is.EqualTo((id, attempt)));
+            Assert.That(retry.TraceParent, Is.EqualTo(originalParent));
             Assert.That(retry.Token, Is.Not.EqualTo(first!.Token));
             Assert.That(await store.FinishAsync(first, null, default), Is.False);
         }
@@ -131,6 +142,9 @@ public sealed class DynamoDbOutboxTests : DynamoDbLocalTests
         var failed = await ReadAsync();
         Assert.That((failed["status"].S, failed["last_error_code"].S),
             Is.EqualTo(("FAILED", "PrazoDaUltimaTentativaExpirado")));
+        Assert.That(await store.TryAcquireNextAsync(default), Is.Null);
+        Assert.That(signals.Count(OperationSignals.TerminalFailures, "outbox.publish"), Is.EqualTo(1));
+        signals.Evidence("outbox-expired-fifth-lease");
         Assert.That(await store.ResumeAsync(id, default), Is.True);
     }
 
@@ -145,6 +159,7 @@ public sealed class DynamoDbOutboxTests : DynamoDbLocalTests
             Assert.Ignore("Defina SAGA_SQS_TEST_MANIFEST com o perfil local da Saga.");
 
         var id = await SeedAsync(consumer, type);
+        var originalParent = (await ReadAsync())["trace_parent"].S;
         using var data = JsonDocument.Parse(await File.ReadAllTextAsync(manifest!));
         var profile = data.RootElement;
         var endpoint = new Uri(profile.GetProperty("endpoint").GetString()!);
@@ -179,9 +194,16 @@ public sealed class DynamoDbOutboxTests : DynamoDbLocalTests
         await VerifyPublishedAsync(id, attempts: 2);
         var delivered = await sqs.ReceiveMessageAsync(new ReceiveMessageRequest
         {
-            QueueUrl = queue.AbsoluteUri, MaxNumberOfMessages = 1, WaitTimeSeconds = 2
+            QueueUrl = queue.AbsoluteUri, MaxNumberOfMessages = 1, WaitTimeSeconds = 2, MessageAttributeNames = ["All"]
         });
         var message = delivered.Messages.Single();
+        Assert.That(message.MessageAttributes.Keys, Is.EquivalentTo(new[] { "traceparent" }));
+        Assert.That(message.MessageAttributes["traceparent"].DataType, Is.EqualTo("String"));
+        Assert.That(message.MessageAttributes["traceparent"].StringValue, Is.EqualTo(originalParent));
+        Assert.That(afterFailure["trace_parent"].S, Is.EqualTo(originalParent));
+        TraceEvidence.Write("sqs-" + type, new { kind = "observed-local-sqs-receive", message_type = type, message_id = id,
+            traceparent = message.MessageAttributes["traceparent"].StringValue, data_type = message.MessageAttributes["traceparent"].DataType,
+            failed_attempt_preserved_context = afterFailure["trace_parent"].S == originalParent, attempts = 2 });
         using var body = JsonDocument.Parse(message.Body);
         Assert.Multiple(() =>
         {
@@ -261,6 +283,7 @@ public sealed class DynamoDbOutboxTests : DynamoDbLocalTests
         new AmazonSQSConfig { ServiceURL = "https://127.0.0.1:1", AuthenticationRegion = "us-east-1" })
     {
         public List<string> Bodies { get; } = [];
+        public List<string> TraceParents { get; } = [];
         public Func<CancellationToken, Task<SendMessageResponse>> Send { get; set; } =
             _ => Task.FromResult(new SendMessageResponse());
 
@@ -270,6 +293,9 @@ public sealed class DynamoDbOutboxTests : DynamoDbLocalTests
         public override Task<SendMessageResponse> SendMessageAsync(SendMessageRequest request, CancellationToken cancellationToken)
         {
             Bodies.Add(request.MessageBody);
+            Assert.That(request.MessageAttributes.Keys, Is.EquivalentTo(new[] { "traceparent" }));
+            Assert.That(request.MessageAttributes["traceparent"].DataType, Is.EqualTo("String"));
+            TraceParents.Add(request.MessageAttributes["traceparent"].StringValue);
             return Send(cancellationToken);
         }
     }

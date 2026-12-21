@@ -1,4 +1,5 @@
 using Amazon.Runtime;
+using GerenciamentoMecanica.Observability;
 using Amazon.SecretsManager;
 using GerenciamentoMecanicaPagamento.Application;
 using System.Globalization;
@@ -11,7 +12,7 @@ using System.Xml;
 namespace GerenciamentoMecanicaPagamento.Infrastructure;
 
 internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsManager secrets,
-    string secretId, string externalPosId) : IPaymentProvider
+    string secretId, string externalPosId, ILogger<MercadoPagoOrdersClient>? logger = null) : IPaymentProvider
 {
     internal const string ClientName = "MercadoPagoOrders";
     public string ExternalPosId => externalPosId;
@@ -47,7 +48,7 @@ internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsMan
                 UseCookies = false
             })
             .AddTypedClient<IPaymentProvider>((client, provider) =>
-                new MercadoPagoOrdersClient(client, provider.GetRequiredService<IAmazonSecretsManager>(), tokenSecretId, posId));
+                new MercadoPagoOrdersClient(client, provider.GetRequiredService<IAmazonSecretsManager>(), tokenSecretId, posId, provider.GetRequiredService<ILogger<MercadoPagoOrdersClient>>()));
     }
 
     private static Uri ReadBddAddress(IConfiguration configuration)
@@ -60,7 +61,31 @@ internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsMan
         return address;
     }
 
-    public async Task<ProviderOrder> CreateAsync(ProviderChargeRequest charge, CancellationToken cancellationToken)
+    public Task<ProviderOrder> CreateAsync(ProviderChargeRequest request, CancellationToken cancellationToken) =>
+        ObserveAsync("mercado_pago.create", () => CreateCoreAsync(request, cancellationToken), cancellationToken, request.ChargeId);
+    public Task<ProviderOrder> GetAsync(string resourceId, CancellationToken cancellationToken) =>
+        ObserveAsync("mercado_pago.read", () => GetCoreAsync(resourceId, cancellationToken), cancellationToken);
+    public Task<ProviderOrder> CancelAsync(string resourceId, string idempotencyKey, CancellationToken cancellationToken) =>
+        ObserveAsync("mercado_pago.cancel", () => CancelCoreAsync(resourceId, idempotencyKey, cancellationToken), cancellationToken);
+    public Task RefundAsync(string resourceId, string idempotencyKey, CancellationToken cancellationToken) =>
+        ObserveAsync("mercado_pago.refund", async () => { await RefundCoreAsync(resourceId, idempotencyKey, cancellationToken); return true; }, cancellationToken);
+
+    private async Task<T> ObserveAsync<T>(string operation, Func<Task<T>> action, CancellationToken cancellationToken, Guid? chargeId = null)
+    {
+        try
+        {
+            var result = await action();
+            OperationSignals.Record(operation, "succeeded", correlation: new(ChargeId: chargeId), logger: logger);
+            return result;
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            OperationSignals.Record(operation, "technical_failure", correlation: new(ChargeId: chargeId), logger: logger);
+            throw;
+        }
+    }
+
+    private async Task<ProviderOrder> CreateCoreAsync(ProviderChargeRequest charge, CancellationToken cancellationToken)
     {
         if (charge.ChargeId == Guid.Empty || charge.Currency != "BRL" ||
             charge.Amount <= 0m || decimal.Round(charge.Amount, 2) != charge.Amount)
@@ -89,7 +114,7 @@ internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsMan
         return order;
     }
 
-    public async Task<ProviderOrder> GetAsync(string resourceId, CancellationToken cancellationToken)
+    private async Task<ProviderOrder> GetCoreAsync(string resourceId, CancellationToken cancellationToken)
     {
         if (!IsOrderId(resourceId))
             throw new PaymentProviderException(PaymentProviderFailureKind.Rejected, "Informe um ID de order válido.");
@@ -102,7 +127,7 @@ internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsMan
         return order;
     }
 
-    public async Task<ProviderOrder> CancelAsync(string resourceId, string idempotencyKey, CancellationToken cancellationToken)
+    private async Task<ProviderOrder> CancelCoreAsync(string resourceId, string idempotencyKey, CancellationToken cancellationToken)
     {
         if (!IsOrderId(resourceId) || string.IsNullOrWhiteSpace(idempotencyKey))
             throw new PaymentProviderException(PaymentProviderFailureKind.Rejected,
@@ -117,7 +142,7 @@ internal sealed class MercadoPagoOrdersClient(HttpClient http, IAmazonSecretsMan
         return order;
     }
 
-    public async Task RefundAsync(string resourceId, string idempotencyKey, CancellationToken cancellationToken)
+    private async Task RefundCoreAsync(string resourceId, string idempotencyKey, CancellationToken cancellationToken)
     {
         if (!IsOrderId(resourceId) || !Guid.TryParseExact(idempotencyKey, "D", out var operationId) || operationId == Guid.Empty)
             throw new PaymentProviderException(PaymentProviderFailureKind.Rejected,

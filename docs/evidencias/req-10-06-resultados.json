@@ -1,0 +1,98 @@
+{
+  "verified_on": "2026-12-19",
+  "dotnet": {
+    "passed": 318,
+    "failed": 0,
+    "skipped": 0,
+    "profiles": [
+      "SagaIntegration=true",
+      "BddMercadoPago=true"
+    ],
+    "trx": "felip_DESKTOP-MPSPDMS_2026-12-19_16_17_58_net10.0.trx",
+    "trx_sha256": "610dd569dc00c78ffa301b46309361c7a06e82fd6e8bea96989c097178eff9af"
+  },
+  "coverage": {
+    "covered": 2986,
+    "valid": 3472,
+    "percent": 86.0
+  },
+  "other_checks": {
+    "terraform-pagamento-test": {
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "sha256": "026aff6114503f46ede2895fe22def201fef88af7c3ea654c82404504f0622af",
+      "mock_provider": true
+    },
+    "terraform-infra-test": {
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0,
+      "sha256": "6ba284025075b51d79ecf71125681c2546a48589b05021480c598a2b20538ad3",
+      "mock_provider": true
+    },
+    "infra-python": {
+      "passed": 74,
+      "failed": 0,
+      "skipped": 0,
+      "sha256": "40d1bcde31e0c8b4a2e8d40ca078a77dedb3fae5fb46c0211f706c17102e2356"
+    },
+    "local-http-smoke": {
+      "passed": true,
+      "sha256": "14bbdc71adc8ac170bbf3769bf194c72a4fe4aa22449173aac2f0e9d87491db9",
+      "checks": {
+        "quote_wait_index": {
+          "count": 1,
+          "projection": "KEYS_ONLY",
+          "version": 1
+        },
+        "startup": {
+          "status": 200,
+          "body": "Healthy"
+        },
+        "live": {
+          "status": 200,
+          "body": "Healthy"
+        },
+        "ready": {
+          "status": 200,
+          "body": "Healthy"
+        },
+        "financial_query": {
+          "unauthenticated": 401,
+          "authenticated": 200,
+          "quote_version": 1,
+          "total": 20,
+          "currency": "BRL"
+        }
+      },
+      "cleanup": {
+        "host_stopped": true,
+        "references_stopped": true,
+        "container_removed": true,
+        "temporary_files_removed": true
+      }
+    }
+  },
+  "total_distinct_tests": 399,
+  "source_sha256": {
+    "Pagamento/src/GerenciamentoMecanicaPagamento/Infrastructure/Observability/QuoteWaitTelemetry.cs": "ba7c728b31ec863023806b7e936343230e4954ff352829f1aa9bc5f61d34bf3f",
+    "Pagamento/src/GerenciamentoMecanicaPagamento/Infrastructure/Observability/QuoteWaitWorker.cs": "176dc70a0ae176bb6105833fd1b44386419e31caeab56dda17d07822b6049843",
+    "Pagamento/src/GerenciamentoMecanicaPagamento/Infrastructure/DynamoDb/DynamoDbQuoteWaitReader.cs": "a6759ce45aa187e985318f6aa7174b613fc51af5f957519516062f6d672e5768",
+    "Pagamento/src/GerenciamentoMecanicaPagamento/Infrastructure/DynamoDb/DynamoDbQuoteStore.cs": "0667f47ed72e13779436b3f44449013a655878f4dcc9d9792c3cad9d205fa05f",
+    "Pagamento/src/GerenciamentoMecanicaPagamento/Infrastructure/DynamoDb/QuoteDocument.cs": "6ccb225c1330d33b69348b4f564afbca909e98a52199ab7a5a5defac5409e03f",
+    "Pagamento/src/GerenciamentoMecanicaPagamento/Program.cs": "9bc976467afe22825118c3f14aaa02088ff78b9d6e224651948f1e9357311e4e",
+    "Pagamento/src/Shared/ServiceTelemetry.cs": "9a7ebeb5f55202262afc0939e696d4f3eaf12b10872f858cef353475997c8ce9",
+    "Pagamento/tests/GerenciamentoMecanicaPagamento.Tests/QuoteWaitRecording.cs": "812d1cd85ca4b657b47c16a98455f5c33438a506a564b541876559ada24e7249",
+    "Pagamento/tests/GerenciamentoMecanicaPagamento.Tests/QuoteWaitMetricsTests.cs": "a732117ddcbc4f48bcca4aac91f122034839ea86af84a7aa2bdf60d0cf235092",
+    "Pagamento/tests/GerenciamentoMecanicaPagamento.Tests/QuoteWaitCollectionTests.cs": "394d75b24e25fa6c681703603de3ba4fd6a9e9059b17234d331a6836c38b0544",
+    "Pagamento/tests/GerenciamentoMecanicaPagamento.Tests/QuoteWaitExportTests.cs": "10fda97b0fc29e2e61ec6a58575c97c0ae343d5a2c9e4bd41716f0f5b02c1062",
+    "Pagamento/tests/GerenciamentoMecanicaPagamento.Tests/DynamoDbLocalTests.cs": "640ce09087720f0945f85ccb1597ff3bf5fa0112785caac02897ceeb088c24a9",
+    "Pagamento/tests/Shared/ServiceTelemetryTests.cs": "904cc7a7987267d1c19ef8e8dd21e1a01aacf7f07ccf27ee4a2d79cf24909873",
+    "Pagamento/terraform/dynamodb.tf": "8e98eb017d3035ad4366b6e0e89fe342c507c57777faa9baba02154862f74398",
+    "Pagamento/terraform/tests/quote-wait.tftest.hcl": "1995723df0b168d9dbe84405c37389e527ca4debbe2d5ad41953301695923c29",
+    "Pagamento/local/verify.py": "cfea5d09c8427dd15f7040c3e67c2047bbf5105ca0a1441c4b8ef063f5db1b39",
+    "Infraestrutura/terraform/payment-runtime.tf": "ddc92e1e22c3f6446333741a885ef96cd193fab0c570c6c1612da55d0f9d7675",
+    "Infraestrutura/terraform/tests/workload-access.tftest.hcl": "6d9627faf213739e1e2e2d8d1e51b1de97e3fe2a95f2c27793b6c75f071a0d99"
+  }
+}

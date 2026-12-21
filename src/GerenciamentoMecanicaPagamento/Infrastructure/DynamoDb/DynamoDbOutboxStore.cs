@@ -1,4 +1,5 @@
 using Amazon.DynamoDBv2;
+using GerenciamentoMecanica.Observability;
 using Amazon.DynamoDBv2.DocumentModel;
 using Amazon.DynamoDBv2.Model;
 using static GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb.DynamoDbAttributes;
@@ -7,9 +8,9 @@ using Item = System.Collections.Generic.Dictionary<string, Amazon.DynamoDBv2.Mod
 namespace GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb;
 
 internal sealed record OutboxLease(string EventKey, Guid MessageId, Guid Token, string Destination, string Body, int Attempt,
-    Guid? OrderId, string? MessageType);
+    Guid? OrderId, string? MessageType, string TraceParent);
 
-internal sealed class DynamoDbOutboxStore(IAmazonDynamoDB client, string table, TimeProvider clock)
+internal sealed class DynamoDbOutboxStore(IAmazonDynamoDB client, string table, TimeProvider clock, ILogger<DynamoDbOutboxStore>? logger = null)
 {
     internal const int MaxAttempts = 5;
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromSeconds(30);
@@ -44,10 +45,12 @@ internal sealed class DynamoDbOutboxStore(IAmazonDynamoDB client, string table, 
                     return new(eventKey, ReadId(claimed["message_id"]), token, claimed["destination"].S,
                         Document.FromAttributeMap(message).ToJson(), ReadInteger(claimed["attempt_count"]),
                         Guid.TryParse(message.GetValueOrDefault("order_id")?.S, out var orderId) ? orderId : null,
-                        message.GetValueOrDefault("message_type")?.S);
+                        message.GetValueOrDefault("message_type")?.S, claimed["trace_parent"].S);
                 }
 
-                await FailExpiredLastAttemptAsync(eventKey, due, cancellationToken);
+                var expired = await FailExpiredLastAttemptAsync(eventKey, due, cancellationToken);
+                if (expired is not null)
+                    Observe(expired, "FAILED");
             }
             query.ExclusiveStartKey = page.LastEvaluatedKey;
         } while (query.ExclusiveStartKey is { Count: > 0 });
@@ -87,9 +90,13 @@ internal sealed class DynamoDbOutboxStore(IAmazonDynamoDB client, string table, 
                 "REMOVE processing_token, lease_expires_at";
         }
 
-        return await TryUpdateAsync("record_type = :outbox AND #status = :processing " +
+        var saved = await TryUpdateAsync("record_type = :outbox AND #status = :processing " +
             "AND processing_token = :token AND lease_expires_at > :now", update, lease.EventKey, values,
-            cancellationToken) is not null;
+            cancellationToken);
+        if (saved is not null) Observe(saved, saved["status"].S);
+        else OperationSignals.Record("outbox.publish", "lease_lost", attempt: lease.Attempt,
+            correlation: new(lease.OrderId, lease.MessageId), logger: logger);
+        return saved is not null;
     }
 
     public async Task<bool> ResumeAsync(Guid messageId, CancellationToken cancellationToken)
@@ -109,7 +116,10 @@ internal sealed class DynamoDbOutboxStore(IAmazonDynamoDB client, string table, 
                         [":due"] = Text(DynamoDbOutbox.Due), [":now"] = Timestamp(clock.GetUtcNow())
                     }, cancellationToken);
                 if (updated is not null)
+                {
+                    OperationSignals.Record("outbox.publish", "resumed", "PENDING", correlation: new(MessageId: messageId), logger: logger);
                     return true;
+                }
             }
             query.ExclusiveStartKey = page.LastEvaluatedKey;
         } while (query.ExclusiveStartKey is { Count: > 0 });
@@ -125,6 +135,14 @@ internal sealed class DynamoDbOutboxStore(IAmazonDynamoDB client, string table, 
                 [":limit"] = Number(MaxAttempts), [":now"] = now, [":failed"] = Text("FAILED"),
                 [":failed_partition"] = Text(DynamoDbOutbox.Failed), [":error"] = Text("PrazoDaUltimaTentativaExpirado")
             }, cancellationToken);
+
+    private void Observe(Item item, string state)
+    {
+        var body = item["message"].M;
+        OperationSignals.Outbox(state, ReadInteger(item["attempt_count"]),
+            Guid.TryParse(body.GetValueOrDefault("order_id")?.S, out var order) ? order : null,
+            ReadId(item["message_id"]), logger);
+    }
 
     private QueryRequest FindWork(string partition, string comparison, AttributeValue position) => new()
     {

@@ -1,0 +1,336 @@
+{
+  "origin": "Actual tests with synthetic data: DynamoDB Local, MeterListener and received OTLP/console.",
+  "decisions": [
+    {
+      "order_id": "5aa590a6-63d5-4a3f-ab52-2e20c4ed7487",
+      "quote_version": 1,
+      "issued_at": "2026-12-19T12:00:00+00:00",
+      "decided_at": "2026-12-19T12:01:00+00:00",
+      "outcome": "approved",
+      "before": [
+        {
+          "Name": "mecanica.quotes.awaiting.count",
+          "Value": 1,
+          "Tags": {}
+        },
+        {
+          "Name": "mecanica.quotes.awaiting.oldest.age",
+          "Value": 60,
+          "Tags": {}
+        },
+        {
+          "Name": "mecanica.quotes.awaiting.snapshot.age",
+          "Value": 0,
+          "Tags": {}
+        }
+      ],
+      "after": [
+        {
+          "Name": "mecanica.quotes.awaiting.count",
+          "Value": 0,
+          "Tags": {}
+        },
+        {
+          "Name": "mecanica.quotes.awaiting.oldest.age",
+          "Value": 0,
+          "Tags": {}
+        },
+        {
+          "Name": "mecanica.quotes.awaiting.snapshot.age",
+          "Value": 0,
+          "Tags": {}
+        }
+      ],
+      "durations": [
+        {
+          "Name": "mecanica.quotes.decision.wait.duration",
+          "Value": 60,
+          "Tags": {
+            "outcome": "approved"
+          }
+        }
+      ],
+      "sparse_partition_removed": true
+    },
+    {
+      "order_id": "688b0db0-5f96-4d3e-990b-f269dc825e61",
+      "quote_version": 1,
+      "issued_at": "2026-12-19T12:00:00+00:00",
+      "decided_at": "2026-12-19T12:01:00+00:00",
+      "outcome": "rejected",
+      "before": [
+        {
+          "Name": "mecanica.quotes.awaiting.count",
+          "Value": 1,
+          "Tags": {}
+        },
+        {
+          "Name": "mecanica.quotes.awaiting.oldest.age",
+          "Value": 60,
+          "Tags": {}
+        },
+        {
+          "Name": "mecanica.quotes.awaiting.snapshot.age",
+          "Value": 0,
+          "Tags": {}
+        }
+      ],
+      "after": [
+        {
+          "Name": "mecanica.quotes.awaiting.count",
+          "Value": 0,
+          "Tags": {}
+        },
+        {
+          "Name": "mecanica.quotes.awaiting.oldest.age",
+          "Value": 0,
+          "Tags": {}
+        },
+        {
+          "Name": "mecanica.quotes.awaiting.snapshot.age",
+          "Value": 0,
+          "Tags": {}
+        }
+      ],
+      "durations": [
+        {
+          "Name": "mecanica.quotes.decision.wait.duration",
+          "Value": 60,
+          "Tags": {
+            "outcome": "rejected"
+          }
+        }
+      ],
+      "sparse_partition_removed": true
+    },
+    {
+      "order_id": "33c0e051-3575-42cc-b62f-401448267a9e",
+      "quote_version": 1,
+      "issued_at": "2026-12-19T12:00:00+00:00",
+      "decided_at": "2026-12-19T12:01:00+00:00",
+      "outcome": "changes_requested",
+      "before": [
+        {
+          "Name": "mecanica.quotes.awaiting.count",
+          "Value": 1,
+          "Tags": {}
+        },
+        {
+          "Name": "mecanica.quotes.awaiting.oldest.age",
+          "Value": 60,
+          "Tags": {}
+        },
+        {
+          "Name": "mecanica.quotes.awaiting.snapshot.age",
+          "Value": 0,
+          "Tags": {}
+        }
+      ],
+      "after": [
+        {
+          "Name": "mecanica.quotes.awaiting.count",
+          "Value": 0,
+          "Tags": {}
+        },
+        {
+          "Name": "mecanica.quotes.awaiting.oldest.age",
+          "Value": 0,
+          "Tags": {}
+        },
+        {
+          "Name": "mecanica.quotes.awaiting.snapshot.age",
+          "Value": 0,
+          "Tags": {}
+        }
+      ],
+      "durations": [
+        {
+          "Name": "mecanica.quotes.decision.wait.duration",
+          "Value": 60,
+          "Tags": {
+            "outcome": "changes_requested"
+          }
+        }
+      ],
+      "sparse_partition_removed": true
+    }
+  ],
+  "paged_revised_version": {
+    "order_id": "75a2aa56-3bf3-4984-abf7-3a5063cdb213",
+    "initial_version": 1,
+    "revised_version": 10,
+    "two": [
+      {
+        "Name": "mecanica.quotes.awaiting.count",
+        "Value": 2,
+        "Tags": {}
+      },
+      {
+        "Name": "mecanica.quotes.awaiting.oldest.age",
+        "Value": 60,
+        "Tags": {}
+      },
+      {
+        "Name": "mecanica.quotes.awaiting.snapshot.age",
+        "Value": 0,
+        "Tags": {}
+      }
+    ],
+    "reissued": [
+      {
+        "Name": "mecanica.quotes.awaiting.count",
+        "Value": 2,
+        "Tags": {}
+      },
+      {
+        "Name": "mecanica.quotes.awaiting.oldest.age",
+        "Value": 350,
+        "Tags": {}
+      },
+      {
+        "Name": "mecanica.quotes.awaiting.snapshot.age",
+        "Value": 0,
+        "Tags": {}
+      }
+    ],
+    "one": [
+      {
+        "Name": "mecanica.quotes.awaiting.count",
+        "Value": 1,
+        "Tags": {}
+      },
+      {
+        "Name": "mecanica.quotes.awaiting.oldest.age",
+        "Value": 350,
+        "Tags": {}
+      },
+      {
+        "Name": "mecanica.quotes.awaiting.snapshot.age",
+        "Value": 0,
+        "Tags": {}
+      }
+    ],
+    "durations": [
+      {
+        "Name": "mecanica.quotes.decision.wait.duration",
+        "Value": 60,
+        "Tags": {
+          "outcome": "changes_requested"
+        }
+      },
+      {
+        "Name": "mecanica.quotes.decision.wait.duration",
+        "Value": 20,
+        "Tags": {
+          "outcome": "approved"
+        }
+      }
+    ],
+    "page_size": 1
+  },
+  "snapshot_clock": {
+    "fresh": [
+      {
+        "Name": "mecanica.quotes.awaiting.count",
+        "Value": 1,
+        "Tags": {}
+      },
+      {
+        "Name": "mecanica.quotes.awaiting.oldest.age",
+        "Value": 90,
+        "Tags": {}
+      },
+      {
+        "Name": "mecanica.quotes.awaiting.snapshot.age",
+        "Value": 30,
+        "Tags": {}
+      }
+    ],
+    "stale": [
+      {
+        "Name": "mecanica.quotes.awaiting.snapshot.age",
+        "Value": 91,
+        "Tags": {}
+      }
+    ],
+    "backward_clock_emits_nothing": true
+  },
+  "collection_failure": {
+    "recovered": [
+      {
+        "Name": "mecanica.quotes.awaiting.count",
+        "Value": 1,
+        "Tags": {}
+      },
+      {
+        "Name": "mecanica.quotes.awaiting.oldest.age",
+        "Value": 120,
+        "Tags": {}
+      },
+      {
+        "Name": "mecanica.quotes.awaiting.snapshot.age",
+        "Value": 0,
+        "Tags": {}
+      }
+    ],
+    "stale": [
+      {
+        "Name": "mecanica.quotes.awaiting.snapshot.age",
+        "Value": 91,
+        "Tags": {}
+      }
+    ],
+    "failures": [
+      {
+        "Name": "mecanica.quotes.telemetry.failures",
+        "Value": 1,
+        "Tags": {
+          "operation": "collect_waiting",
+          "outcome": "failure"
+        }
+      },
+      {
+        "Name": "mecanica.quotes.telemetry.failures",
+        "Value": 1,
+        "Tags": {
+          "operation": "collect_waiting",
+          "outcome": "failure"
+        }
+      }
+    ]
+  },
+  "console_decision_log": [
+    {
+      "order_id": "fe8e70c3-a6f1-43d9-bdc6-a03d19da1bfa",
+      "quote_version": 10,
+      "operation_id": "2b8523b4-c296-4050-af6a-0843160a53db",
+      "outcome": "changes_requested",
+      "issued_at": "2026-12-19T11:59:30Z",
+      "decided_at": "2026-12-19T12:00:00Z",
+      "wait_seconds": 30,
+      "service.name": "mecanica-pagamento",
+      "deployment.environment.name": "hom",
+      "event_id": 2060,
+      "severity": "Information",
+      "message": "Evento tecnico registrado.",
+      "timestamp": "2026-12-19T19:17:58.5998742+00:00",
+      "trace_id": "717b84e5e0bbf91c24be667553800437",
+      "span_id": "a2c1aec61ee0480f"
+    }
+  ],
+  "otlp_loopback_assertions": {
+    "receiver": "local OTLP HTTP/protobuf",
+    "service": "mecanica-pagamento",
+    "environment": "hom",
+    "observed_signals": [
+      "/v1/metrics",
+      "/v1/traces",
+      "/v1/logs"
+    ],
+    "private_marker_absent": true,
+    "business_ids_only_in_logs_and_traces": true,
+    "order_id": "fe8e70c3-a6f1-43d9-bdc6-a03d19da1bfa",
+    "quote_version": 10
+  },
+  "otlp_note": "Summary of assertions on received protobuf; raw OTLP bytes are not archived or presented as decoded payloads."
+}

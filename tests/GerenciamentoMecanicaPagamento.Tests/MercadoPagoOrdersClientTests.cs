@@ -1,3 +1,5 @@
+using GerenciamentoMecanica.Observability;
+using GerenciamentoMecanica.SignalTesting;
 using Amazon;
 using Amazon.Runtime;
 using Amazon.SecretsManager;
@@ -12,6 +14,7 @@ using System.Text.Json;
 
 namespace GerenciamentoMecanicaPagamento.Tests;
 
+[NonParallelizable]
 public sealed class MercadoPagoOrdersClientTests
 {
     private const string FakeToken = "orders-test-token";
@@ -167,6 +170,7 @@ public sealed class MercadoPagoOrdersClientTests
     [TestCase(403, false, PaymentProviderFailureKind.Rejected)]
     public void ClassifiesHttpFailuresWithoutExposingTheResponse(int status, bool create, PaymentProviderFailureKind expected)
     {
+        using var signals = new SignalRecording();
         const string rawBody = "<provider-input>private-provider-diagnostic</provider-input>";
         var calls = 0;
         using var fixture = new Fixture((_, _) =>
@@ -188,6 +192,8 @@ public sealed class MercadoPagoOrdersClientTests
             Assert.That(error.StatusCode, Is.EqualTo((HttpStatusCode)status));
             Assert.That(error.ToString(), Does.Not.Contain(rawBody).And.Not.Contain(FakeToken));
             Assert.That(calls, Is.EqualTo(1));
+            Assert.That(signals.Count(OperationSignals.TechnicalFailures, create ? "mercado_pago.create" : "mercado_pago.read"), Is.EqualTo(1));
+            Assert.That(signals.Spans.SelectMany(x => x.TagObjects).Any(x => x.Value?.ToString()?.Contains("private-provider") == true), Is.False);
         });
     }
 

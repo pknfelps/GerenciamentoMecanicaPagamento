@@ -4,7 +4,7 @@
 
 Pagamento mantém versões de orçamento, decisões do cliente, cobranças, tentativas de pagamento, notificações do provedor e confirmações financeiras em .NET 10/**DynamoDB**. Não usa PostgreSQL. OS mantém o ciclo operacional; Catálogo e Estoque fornece a reserva e seus valores; Atendimento fornece cadastro/titularidade; Pagamento decide e persiste os efeitos financeiros.
 
-O serviço é proprietário das [cinco tabelas e três índices](terraform/dynamodb.tf), [entrada SQS/DLQ](terraform/sqs.tf), imagem, manifestos, consumidor, outbox e worker de notificações. Infraestrutura mantém cluster, namespace, Pod Identity, ingresso e referências de permissões. A aplicação não consulta bancos dos outros serviços.
+O serviço é proprietário das [cinco tabelas e quatro índices](terraform/dynamodb.tf), [entrada SQS/DLQ](terraform/sqs.tf), imagem, manifestos, consumidor, outbox e worker de notificações. Infraestrutura mantém cluster, namespace, Pod Identity, ingresso e referências de permissões. A aplicação não consulta bancos dos outros serviços.
 
 ## Arquitetura e integrações
 
@@ -32,7 +32,7 @@ Os nomes AWS seguem `mecanica-<hom|prd>-pagamento-<sufixo>`. O [Terraform](terra
 
 | Tabela / chave | Dados e índice |
 | --- | --- |
-| `quotes`: `order_id` + `version` numérica | Propostas e decisões. Versão zero é guarda interna e não aparece nas consultas de orçamento. |
+| `quotes`: `order_id` + `version` numérica | Propostas e decisões. Versão zero é guarda interna. Índice esparso `QuoteDecisionWait`: `awaiting_partition` + `issued_at`, KEYS_ONLY, para as versões aguardando decisão. |
 | `charges`: `charge_id` | Cobranças e vínculo com o provedor. `ChargesByOrder`: `order_id` + `created_at` UTC ISO 8601 uniforme. |
 | `order-charge-state`: `order_id` | Ponteiros da cobrança inicial/vigente. |
 | `payments`: `charge_id` + `provider_payment_id` | Tentativas, quitação e revisão de crédito. |
@@ -70,7 +70,7 @@ python tests/GerenciamentoMecanicaPagamento.Tests/LocalVerification/verify.py
 if ($LASTEXITCODE -ne 0) { throw 'Falha no ensaio local de Pagamento.' }
 ```
 
-O ensaio é um teste de integração manual e está no projeto de testes, para que a análise SonarQube o classifique como código de teste. O HTTP do DynamoDB Local é limitado ao endereço literal 127.0.0.1 e usa credenciais fictícias. O [ensaio local](tests/GerenciamentoMecanicaPagamento.Tests/LocalVerification/verify.py) cria DynamoDB Local **3.3.2** descartável, cinco tabelas/três índices e uma proposta `AWAITING_DECISION`, versão 1, R$ 20,00/BRL. Sobe o host real de Pagamento em HTTP loopback/porta dinâmica e referências HTTPS simuladas de OS/Atendimento, com CA temporária e validação TLS. O cadastro ativo/titularidade são fixtures; não certificam TokenReview ou serviços reais. Não emite cobrança nem avança Saga.
+O ensaio é um teste de integração manual e está no projeto de testes, para que a análise SonarQube o classifique como código de teste. O HTTP do DynamoDB Local é limitado ao endereço literal 127.0.0.1 e usa credenciais fictícias. O [ensaio local](tests/GerenciamentoMecanicaPagamento.Tests/LocalVerification/verify.py) cria DynamoDB Local **3.3.2** descartável, cinco tabelas/quatro índices e uma proposta `AWAITING_DECISION`, versão 1, R$ 20,00/BRL. Sobe o host real de Pagamento em HTTP loopback/porta dinâmica e referências HTTPS simuladas de OS/Atendimento, com CA temporária e validação TLS. O cadastro ativo/titularidade são fixtures; não certificam TokenReview ou serviços reais. Não emite cobrança nem avança Saga.
 
 Para verificar a validação do endereço do emulador, execute:
 
@@ -78,7 +78,7 @@ Para verificar a validação do endereço do emulador, execute:
 python -B -m unittest discover -s tests/GerenciamentoMecanicaPagamento.Tests/LocalVerification -p 'test_*.py' -v
 ```
 
-Resultado esperado: código de saída zero, probes startup/live/ready **200/Healthy**, consulta financeira com Customer **200**, orçamento versão 1/total 20/BRL e mesma consulta sem Bearer **401**. O script encerra host/referências/container e remove CA, chave privada e tokens temporários ao terminar, preservando `artifacts/local-payment/verification.json` e `host.log` fora do Git.
+Resultado esperado: código de saída zero, índice `QuoteDecisionWait` com projeção KEYS_ONLY e uma versão aguardando decisão, probes startup/live/ready **200/Healthy**, consulta financeira com Customer **200**, orçamento versão 1/total 20/BRL e mesma consulta sem Bearer **401**. O script encerra host/referências/container e remove CA, chave privada e tokens temporários ao terminar, preservando `artifacts/local-payment/verification.json` e `host.log` fora do Git.
 
 Para consultar manualmente, use `python tests/GerenciamentoMecanicaPagamento.Tests/LocalVerification/verify.py --serve`. Em outro terminal, na raiz do repositório:
 
@@ -97,7 +97,7 @@ O token é sintético, fica somente no diretório temporário do ensaio e vale p
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Valores fictícios `local`; não são credenciais da conta do projeto. |
 | `DynamoDb__Region` | `us-east-1`. |
 | `DynamoDb__QuotesTable`, `ChargesTable`, `OrderChargeStateTable`, `PaymentsTable`, `IntegrationEventsTable` | Nomes `mecanica-local-pagamento-*` das cinco tabelas criadas. Cada opção usa o prefixo `DynamoDb__`. |
-| `DynamoDb__ChargesByOrderIndex` | `ChargesByOrder`; o schema inclui também `OutboxWork`/`NotificationWork`. |
+| `DynamoDb__ChargesByOrderIndex` | `ChargesByOrder`; o schema inclui também `OutboxWork`/`NotificationWork` e `QuoteDecisionWait` (nome fixo). |
 | `Jwt__Issuer`, `Jwt__Audience`, `Jwt__Key` | Issuer/audience `payment-local` e chave sintética do script, exclusivos do ensaio. |
 | `Orders__BaseUrl`, `Attendance__BaseUrl`, respectivos `ServiceAccountTokenFile` | HTTPS loopback e arquivo de token sintético aceito pelas referências simuladas. |
 | `InternalTls__CaFile` | CA temporária; mantém validação da cadeia e hostname. |
@@ -233,3 +233,18 @@ Os comandos `--compensate-quote <order_id> <lock_operation_id>`, `--replace-char
 | Postman/Swagger | Pendentes das REQ-11-09/REQ-11-10. |
 
 [Modelo/checklist comuns](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/89ac6be7aa8e2ab5b0879ac2eb2869c9be5e7532/docs/documentacao/README.md). Links de Infraestrutura fixam o commit local conferido e dependem de sua publicação. A tarefa permanece em revisão enquanto faltarem os aceites da versão entregue.
+
+## Instrumentação dos fluxos HTTP
+
+Verificação local da REQ-10-02: **290 testes completos aprovados, zero falhos/ignorados; 85,68% de cobertura**.
+
+O [guia de observabilidade](docs/observabilidade.md) descreve identidade, configuração OTLP, propagação W3C, sanitização, testes completos e o aceite integrado da próxima subida de Hom. [Evidência da REQ-10-02](docs/evidencias/req-10-02.md).
+
+A REQ-10-03 persiste o contexto W3C junto da outbox e o publica como atributo SQS, preservando-o nas retentativas e na retomada. Cada tentativa tem seu próprio span: [contrato e reprodução](docs/observabilidade.md#contexto-durável-e-publicação-sqs--req-10-03) e [resultados completos/capturas locais](docs/evidencias/req-10-03.md). Consumo/e-mail seguem na REQ-10-04 e o aceite integrado permanece na próxima subida de Hom.
+
+A REQ-10-06 mede volume/idade das versões aguardando e duração da espera por resultado da decisão, com índice esparso e coleta em segundo plano. [Contrato e consultas](docs/observabilidade-espera-orcamento.md) · [Evidências completas](docs/evidencias/req-10-06.md). IDs de caso ficam em logs/traces; gauges globais não devem ser somados entre réplicas e precisam ser interpretados com a defasagem da coleta.
+
+
+### Sinais de falha, retentativa e compensação
+
+A REQ-10-07 acrescenta resultados operacionais com dimensões fechadas e correlação em logs/traces. Consulte o [contrato dos sinais](docs/observabilidade-falhas.md) e as [evidências locais](docs/evidencias/req-10-07.md). O Collector de e-mail está configurado somente para Hom, conforme autorização do usuário; Prd permanece sem a nova ativação e permissões. Ingestão real continua dependente da próxima subida de Hom, sem deploy nesta tarefa.

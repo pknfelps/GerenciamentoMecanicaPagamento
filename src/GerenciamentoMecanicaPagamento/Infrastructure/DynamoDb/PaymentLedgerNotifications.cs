@@ -1,4 +1,5 @@
 using Amazon.DynamoDBv2.Model;
+using GerenciamentoMecanica.Observability;
 using GerenciamentoMecanicaPagamento.Application;
 using GerenciamentoMecanicaPagamento.Domain;
 
@@ -69,10 +70,28 @@ internal sealed partial class DynamoDbPaymentLedger
             writes.Add(outbox);
 
         if (await CommitAsync(writes, cancellationToken, includesOutbox: outbox is not null))
+        {
+            if (lease is not null)
+                ObserveCommittedNotification(lease, charge, errorCode);
             return ObservationWrite.Committed;
+        }
         if (lease is null)
             return ObservationWrite.Retry;
 
+        return await CheckObservationLeaseAsync(lease, charge, cancellationToken);
+    }
+
+    private void ObserveCommittedNotification(NotificationLease lease, Charge charge, string? errorCode)
+    {
+        var outcome = lease.AttemptCount > 1 ? "recovered" : "succeeded";
+        if (errorCode is not null) outcome = "failed";
+
+        OperationSignals.Record("webhook.process", outcome, errorCode is null ? "PROCESSED" : "FAILED", lease.AttemptCount,
+            new(OrderId: charge.OrderId, QuoteVersion: charge.QuoteVersion, ChargeId: charge.ChargeId, ProviderNotificationKey: lease.EventKey), logger);
+    }
+
+    private async Task<ObservationWrite> CheckObservationLeaseAsync(NotificationLease lease, Charge charge, CancellationToken cancellationToken)
+    {
         var item = await FindItemAsync(tables.Events, IntegrationEventDocument.Key(lease.EventKey), cancellationToken);
         var notification = IntegrationEventDocument.Read(item);
         return IntegrationEventDocument.OwnsLease(notification, lease, clock.GetUtcNow()) &&

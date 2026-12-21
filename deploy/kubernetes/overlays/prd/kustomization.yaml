@@ -27,3 +27,4 @@ configMapGenerator:
       - Inbox__QueueName=mecanica-prd-pagamento-inbox
       - Outbox__QueueNames__OS=mecanica-prd-os-inbox
       - Outbox__QueueNames__CATALOG_STOCK=mecanica-prd-catalogo-estoque-inbox
+      - Runtime__Environment=prd

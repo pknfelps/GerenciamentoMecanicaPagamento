@@ -1,0 +1,44 @@
+{
+  "requirement": "REQ-10-02",
+  "scope": "Pagamento",
+  "completion_date": "2026-12-19",
+  "full_suite": [
+    {
+      "total": 290,
+      "executed": 290,
+      "passed": 290,
+      "failed": 0,
+      "notExecuted": 0
+    }
+  ],
+  "coverage": {
+    "covered": 2813,
+    "valid": 3283,
+    "line_rate": 0.8568382576911362,
+    "packages": [
+      {
+        "line-rate": "0.8568382576911362",
+        "branch-rate": "0.7347490347490347",
+        "complexity": "2696",
+        "name": "GerenciamentoMecanicaPagamento"
+      }
+    ]
+  },
+  "shared_source_sha256": "2b0ed5420110993ca690961450841c4b9971fd544abc24d6d3ecb98da36bb832",
+  "shared_tests_sha256": "97cad2d8bfa52f4c13f66603e9445b58e734b7b74e6f59b306fc70cd39bf07e9",
+  "manifest_validation": [
+    {
+      "component": "pagamento",
+      "environment": "hom",
+      "result": "passed"
+    },
+    {
+      "component": "pagamento",
+      "environment": "prd",
+      "result": "passed"
+    }
+  ],
+  "console_log_examples_from_trx": [],
+  "wire_payloads": "OTLP protobuf received and asserted in loopback; raw payloads not archived",
+  "hom_newrelic": "pending integrated environment; no external ingestion claimed"
+}
