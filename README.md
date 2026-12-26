@@ -240,7 +240,7 @@ Verificação local da REQ-10-02: **290 testes completos aprovados, zero falhos/
 
 O [guia de observabilidade](docs/observabilidade.md) descreve identidade, configuração OTLP, propagação W3C, sanitização, testes completos e o aceite integrado da próxima subida de Hom. [Evidência da REQ-10-02](docs/evidencias/req-10-02.md).
 
-A REQ-10-03 persiste o contexto W3C junto da outbox e o publica como atributo SQS, preservando-o nas retentativas e na retomada. Cada tentativa tem seu próprio span: [contrato e reprodução](docs/observabilidade.md#contexto-durável-e-publicação-sqs--req-10-03) e [resultados completos/capturas locais](docs/evidencias/req-10-03.md). Consumo/e-mail seguem na REQ-10-04 e o aceite integrado permanece na próxima subida de Hom.
+A REQ-10-03 persiste o contexto W3C junto da outbox e o publica como atributo SQS, preservando-o nas retentativas e na retomada. Cada tentativa tem seu próprio span: [contrato e reprodução](docs/observabilidade.md#contexto-durável-e-publicação-sqs--req-10-03) e [resultados completos/capturas locais](docs/evidencias/req-10-03.md). A correlação do consumo está descrita na seção da REQ-10-04 abaixo; o aceite integrado permanece na próxima subida de Hom.
 
 A REQ-10-06 mede volume/idade das versões aguardando e duração da espera por resultado da decisão, com índice esparso e coleta em segundo plano. [Contrato e consultas](docs/observabilidade-espera-orcamento.md) · [Evidências completas](docs/evidencias/req-10-06.md). IDs de caso ficam em logs/traces; gauges globais não devem ser somados entre réplicas e precisam ser interpretados com a defasagem da coleta.
 
@@ -248,3 +248,11 @@ A REQ-10-06 mede volume/idade das versões aguardando e duração da espera por 
 ### Sinais de falha, retentativa e compensação
 
 A REQ-10-07 acrescenta resultados operacionais com dimensões fechadas e correlação em logs/traces. Consulte o [contrato dos sinais](docs/observabilidade-falhas.md) e as [evidências locais](docs/evidencias/req-10-07.md). O Collector de e-mail está configurado somente para Hom, conforme autorização do usuário; Prd permanece sem a nova ativação e permissões. Ingestão real continua dependente da próxima subida de Hom, sem deploy nesta tarefa.
+
+### Correlação do consumo SQS — REQ-10-04
+
+Cada mensagem processada gera um span Consumer em Mecanica.Inbox, com nome fixo sqs process. O worker solicita somente o atributo traceparent e usa o contexto W3C válido como pai. Contexto ausente ou inválido inicia um trace novo, isolado da atividade ambiente do polling. O retorno do handler e a confirmação no SQS continuam determinando ACK e retentativa.
+
+O span preserva messaging.message.id com o UUID técnico do SQS, message_id com o identificador do envelope, order_id e o resultado acknowledged/retry/failed/cancelled. Identificadores entram em logs/traces. Baggage, tracestate, atributos livres, conteúdo da mensagem e detalhes de exceção são sanitizados na exportação. As métricas conservam suas dimensões fechadas.
+
+As regressões cobrem o PollOnceAsync, o contexto válido/ausente/inválido, falha no ACK, retentativa, restauração do contexto ambiente e sanitização. A suíte completa usa o perfil SQS local e as dependências Docker documentadas acima. O aceite de correlação no New Relic real permanece para o próximo provisionamento de Hom.

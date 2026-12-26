@@ -1,3 +1,4 @@
+using GerenciamentoMecanica.Observability;
 using Amazon;
 using Amazon.SQS;
 using Amazon.SQS.Model;
@@ -79,12 +80,16 @@ internal sealed class SqsInbox(IAmazonSQS sqs, InboxQueue queue, IServiceScopeFa
         var response = await sqs.ReceiveMessageAsync(new ReceiveMessageRequest
         {
             QueueUrl = url, MaxNumberOfMessages = 1, WaitTimeSeconds = waitSeconds,
-            MessageSystemAttributeNames = ["ApproximateReceiveCount"]
+            MessageSystemAttributeNames = ["ApproximateReceiveCount"],
+            MessageAttributeNames = ["traceparent"]
         }, polling.Token);
         if (response.Messages is not { Count: > 0 })
             return false;
 
         var message = response.Messages[0];
+        var attribute = message.MessageAttributes?.GetValueOrDefault("traceparent");
+        using var activity = InboxTelemetry.Start(attribute?.DataType == "String" ? attribute.StringValue : null, message.MessageId);
+        var outcome = "failed";
         using var delivery = logger.BeginScope(new Dictionary<string, object?>
         {
             ["sqs_message_id"] = message.MessageId,
@@ -96,13 +101,15 @@ internal sealed class SqsInbox(IAmazonSQS sqs, InboxQueue queue, IServiceScopeFa
         try
         {
             await using var scope = scopes.CreateAsyncScope();
-            if (await scope.ServiceProvider.GetRequiredService<IInboxHandler>().HandleAsync(message.Body, processing.Token))
+            var acknowledged = await scope.ServiceProvider.GetRequiredService<IInboxHandler>().HandleAsync(message.Body, processing.Token);
+            if (acknowledged)
             {
                 await sqs.DeleteMessageAsync(new DeleteMessageRequest
                 {
                     QueueUrl = url, ReceiptHandle = message.ReceiptHandle
                 }, processing.Token);
             }
+            outcome = acknowledged ? "acknowledged" : "retry";
         }
         catch (UnsupportedSqsSchemaVersionException error)
         {
@@ -117,6 +124,10 @@ internal sealed class SqsInbox(IAmazonSQS sqs, InboxQueue queue, IServiceScopeFa
         {
             logger.LogWarning("Falha processando a fila {Queue}. Identificador SQS: {SqsId}. Tipo: {ErrorType}.",
                 queue.Name, message.MessageId, error.GetType().Name);
+        }
+        finally
+        {
+            InboxTelemetry.Finish(activity, cancellationToken.IsCancellationRequested ? "cancelled" : outcome);
         }
         return true;
     }
