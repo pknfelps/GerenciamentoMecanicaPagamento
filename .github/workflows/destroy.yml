@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   destroy:
-    uses: pknfelps/GerenciamentoMecanicaInfraestrutura/.github/workflows/reusable-service-destroy.yml@599d6d626149bf8bd2bc4aedfe9b3da4655fd24e
+    uses: pknfelps/GerenciamentoMecanicaInfraestrutura/.github/workflows/reusable-service-destroy.yml@948c2929f22a27babf06689a540985129a3d9742
     permissions:
       contents: read
       actions: read
@@ -29,4 +29,4 @@ jobs:
       environment: ${{ inputs.environment }}
       component: pagamento
       phase: ${{ inputs.phase }}
-      infrastructure_revision: 599d6d626149bf8bd2bc4aedfe9b3da4655fd24e
+      infrastructure_revision: 948c2929f22a27babf06689a540985129a3d9742
