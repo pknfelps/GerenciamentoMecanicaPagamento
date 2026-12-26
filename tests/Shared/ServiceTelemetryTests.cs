@@ -275,3 +275,30 @@ public sealed partial class ServiceTelemetryTests
         public async ValueTask DisposeAsync() { stopping = true; listener.Stop(); await loop; listener.Close(); }
     }
 }
+
+public sealed partial class ServiceTelemetryTests
+{
+    [Test]
+    public void ConsumerSpanRetainsItsIdentifiersAfterTheServiceExportProcessor()
+    {
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "Mecanica.Inbox",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded
+        };
+        ActivitySource.AddActivityListener(listener);
+        using var source = new ActivitySource("Mecanica.Inbox");
+        using var activity = source.StartActivity("sqs process", ActivityKind.Consumer);
+        var messageId = Guid.NewGuid();
+        var orderId = Guid.NewGuid();
+        activity!.SetTag("message_id", messageId.ToString());
+        activity.SetTag("order_id", orderId.ToString());
+        activity!.SetTag("private", Private);
+        activity.SetTag("messaging.operation.outcome", "acknowledged");
+        new SafeTraceProcessor().OnEnd(activity);
+        Assert.That(activity.DisplayName, Is.EqualTo("sqs process"));
+        Assert.That(activity.GetTagItem("message_id"), Is.EqualTo(messageId.ToString()));
+        Assert.That(activity.GetTagItem("order_id"), Is.EqualTo(orderId.ToString()));
+        Assert.That(activity.GetTagItem("private"), Is.Null);
+    }
+}

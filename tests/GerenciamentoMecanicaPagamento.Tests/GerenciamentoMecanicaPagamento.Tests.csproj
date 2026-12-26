@@ -37,6 +37,7 @@
     <Compile Remove="BddMercadoPago/**/*.cs" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="../Shared/InboxTelemetryTests.cs" Link="Observability/InboxTelemetryTests.cs" />
     <Compile Include="../Shared/ServiceTelemetryTests.cs" Link="Observability/ServiceTelemetryTests.cs" />
   </ItemGroup>
 </Project>

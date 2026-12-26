@@ -259,6 +259,7 @@ internal sealed class SafeTraceProcessor : BaseProcessor<Activity>
 {
     public override void OnEnd(Activity activity)
     {
+        if (MessagingTraceSanitizer.Sanitize(activity)) return;
         SanitizeTags(activity);
 
         foreach (var item in activity.Baggage.ToArray()) activity.SetBaggage(item.Key, null);

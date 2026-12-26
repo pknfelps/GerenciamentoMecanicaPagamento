@@ -1,3 +1,4 @@
+using GerenciamentoMecanica.Observability;
 using GerenciamentoMecanicaPagamento.Application;
 using GerenciamentoMecanicaPagamento.Domain;
 using GerenciamentoMecanicaPagamento.Infrastructure.DynamoDb;
@@ -10,6 +11,7 @@ internal sealed class PaymentInboxHandler(DynamoDbInbox inbox, IQuoteStore quote
     public async Task<bool> HandleAsync(string body, CancellationToken cancellationToken)
     {
         var message = PaymentSqsMessage.Read(body);
+        InboxTelemetry.Identify(message.Envelope.MessageId, message.Envelope.OrderId);
         try
         {
             return await ProcessAsync(message, cancellationToken);
