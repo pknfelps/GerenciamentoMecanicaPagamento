@@ -8,7 +8,7 @@ O serviço é proprietário das [cinco tabelas e quatro índices](terraform/dyna
 
 ## Arquitetura e integrações
 
-[Visão geral](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/89ac6be7aa8e2ab5b0879ac2eb2869c9be5e7532/docs/arquitetura/README.md) · [Topologia e proprietários](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/89ac6be7aa8e2ab5b0879ac2eb2869c9be5e7532/docs/arquitetura/topologia.md) · [Integrações HTTP/SQS](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/89ac6be7aa8e2ab5b0879ac2eb2869c9be5e7532/docs/arquitetura/integracoes.md)
+[Visão geral](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/0f52191e1b588bad1dd8178ad263c22d4039bada/docs/arquitetura/README.md) · [Topologia e proprietários](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/0f52191e1b588bad1dd8178ad263c22d4039bada/docs/arquitetura/topologia.md) · [Integrações HTTP/SQS](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/0f52191e1b588bad1dd8178ad263c22d4039bada/docs/arquitetura/integracoes.md)
 
 | Integração | Contrato e autorização |
 | --- | --- |
@@ -49,7 +49,7 @@ Emissão/decisão, recibo de consumo e mensagens correspondentes são gravados p
 
 Pagamento publica `QuoteApproved` para OS; `QuoteRejected` e `QuoteChangesRequested` para Catálogo e Estoque; `CompensateQuote` para fechar emissão inviável e solicitar a recuperação da reserva; `PaymentConfirmed` para OS após conciliação do crédito. OS espera as confirmações dos proprietários para avançar. O fim técnico do reparo, isoladamente, não autoriza cobrança; um webhook recebido, isoladamente, não confirma pagamento.
 
-A coreografia mantém decisões junto aos dados de cada proprietário. O publicador e os consumidores tratam reentregas por IDs/referências e estado, sem coordenador central escrevendo dados de outros serviços. [Sucesso, revisão, recusa e compensação](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/89ac6be7aa8e2ab5b0879ac2eb2869c9be5e7532/docs/arquitetura/saga.md) · [Schemas/exemplos v1](contracts/sqs/README.md).
+A coreografia mantém decisões junto aos dados de cada proprietário. O publicador e os consumidores tratam reentregas por IDs/referências e estado, sem coordenador central escrevendo dados de outros serviços. [Sucesso, revisão, recusa e compensação](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/0f52191e1b588bad1dd8178ad263c22d4039bada/docs/arquitetura/saga.md) · [Schemas/exemplos v1](contracts/sqs/README.md).
 
 ### Provedor e processamento de notificações
 
@@ -113,7 +113,7 @@ O perfil `BddMercadoPago=true` compila o teste WireMock e reutiliza o simulador 
 dotnet test tests/GerenciamentoMecanicaPagamento.Tests -c Release -p:BddMercadoPago=true --filter 'FullyQualifiedName~MercadoPagoWireMockTests' --logger trx --results-directory artifacts/test-results/provider
 ```
 
-O filtro acima verifica só o provedor; a coleta completa está na seção de testes. `ASPNETCORE_ENVIRONMENT=Bdd` permite `MercadoPago__OrdersBaseUrl` para o WireMock; fora desse ambiente a URL é fixa no provedor. Em host Bdd avulso, as referências `AccessTokenSecretId`/`WebhookSecretId` ainda precisam de um mecanismo de Secrets de teste: IDs fictícios sozinhos não substituem Secrets Manager. O teste configura essa dependência em memória. [Guia BDD central](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/89ac6be7aa8e2ab5b0879ac2eb2869c9be5e7532/tests/bdd/README.md).
+O filtro acima verifica só o provedor; a coleta completa está na seção de testes. `ASPNETCORE_ENVIRONMENT=Bdd` permite `MercadoPago__OrdersBaseUrl` para o WireMock; fora desse ambiente a URL é fixa no provedor. Em host Bdd avulso, as referências `AccessTokenSecretId`/`WebhookSecretId` ainda precisam de um mecanismo de Secrets de teste: IDs fictícios sozinhos não substituem Secrets Manager. O teste configura essa dependência em memória. [Guia BDD central](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/0f52191e1b588bad1dd8178ad263c22d4039bada/tests/bdd/README.md).
 
 ### SQS local, URLs e credenciais
 
@@ -135,7 +135,7 @@ $sagaPayment.routes.QuoteRejected
 $sagaPayment.routes.PaymentConfirmed
 ```
 
-[Guia central da Saga](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/89ac6be7aa8e2ab5b0879ac2eb2869c9be5e7532/local/saga/README.md): endpoint `https://127.0.0.1:9297`, região `us-east-1`, conta `000000000000`. O manifesto contém URLs/ARNs, `credentials_file`, `config_file` e `ca_bundle` da instância. [SagaInboxTransport](tests/GerenciamentoMecanicaPagamento.Tests/SagaInboxTransport.cs) e [testes da outbox](tests/GerenciamentoMecanicaPagamento.Tests/DynamoDbOutboxTests.cs) carregam as credenciais/CA nos clientes locais, mantendo TLS e validando host/conta.
+[Guia central da Saga](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/0f52191e1b588bad1dd8178ad263c22d4039bada/local/saga/README.md): endpoint `https://127.0.0.1:9297`, região `us-east-1`, conta `000000000000`. O manifesto contém URLs/ARNs, `credentials_file`, `config_file` e `ca_bundle` da instância. [SagaInboxTransport](tests/GerenciamentoMecanicaPagamento.Tests/SagaInboxTransport.cs) e [testes da outbox](tests/GerenciamentoMecanicaPagamento.Tests/DynamoDbOutboxTests.cs) carregam as credenciais/CA nos clientes locais, mantendo TLS e validando host/conta.
 
 `SAGA_SQS_TEST_MANIFEST` é configuração das **suítes**. O host não carrega endpoint/CA desse manifesto automaticamente. O percurso suportado deste guia usa os componentes de produção pelas suítes, com persistência real local; um host avulso ligado ao emulador não foi validado. Os workers em AWS usam `Inbox__Enabled/Region/QueueName`, `Outbox__Enabled/Region` e `Outbox__QueueNames__OS`/`Outbox__QueueNames__CATALOG_STOCK`; Inbox/Outbox devem ter a mesma região.
 
@@ -217,7 +217,7 @@ dotnet run --project src/GerenciamentoMecanicaPagamento --no-launch-profile -- -
 dotnet run --project src/GerenciamentoMecanicaPagamento --no-launch-profile -- --resume-notification 'EVENT_KEY-FAILED'
 ```
 
-Os comandos `--compensate-quote <order_id> <lock_operation_id>`, `--replace-charge <charge_id>`, `--cancel-charge <charge_id>` e `--refund-charge <charge_id>` são operações explícitas com pré-condições e retorno do provedor quando aplicável. Não são passos do ensaio local de leitura. [Recuperação, conciliação, redrive e compensação](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/89ac6be7aa8e2ab5b0879ac2eb2869c9be5e7532/operations/saga-recovery.md).
+Os comandos `--compensate-quote <order_id> <lock_operation_id>`, `--replace-charge <charge_id>`, `--cancel-charge <charge_id>` e `--refund-charge <charge_id>` são operações explícitas com pré-condições e retorno do provedor quando aplicável. Não são passos do ensaio local de leitura. [Recuperação, conciliação, redrive e compensação](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/0f52191e1b588bad1dd8178ad263c22d4039bada/operations/saga-recovery.md).
 
 ### Evidência local e versão entregue
 
@@ -230,7 +230,7 @@ Os comandos `--compensate-quote <order_id> <lock_operation_id>`, `--replace-char
 | OpenAPI da release | [Contratos da revisão testada](https://github.com/pknfelps/GerenciamentoMecanicaPagamento/actions/runs/50695818815/artifacts/17393862633) conferidos, com SHA-256 igual ao da definição de Hom. Vínculo à release definitiva pendente. |
 | Deploy Hom | Deploy e rollout de [Pagamento](https://github.com/pknfelps/GerenciamentoMecanicaPagamento/actions/runs/50836215575/attempts/1) confirmados em Hom. SHA e digest detalhados abaixo. |
 | BDD pelo Gateway / identidade AWS | [BDD integrado em Hom](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/actions/runs/50944499614) aprovado, assim como o fluxo Postman com webhook real (REQ-11-09) e os acessos de runtime próprios e negados (REQ-09-15). Resta a prova negativa com role OIDC de deploy. |
-| Postman/Swagger | Coleção central validada em Hom pela REQ-11-09. Pendentes a integração da correção do layout nativo e o Swagger da release (REQ-11-10). |
+| Postman e Swagger centrais | [Coleção nativa e lock do candidato](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/tree/0f52191e1b588bad1dd8178ad263c22d4039bada/postman) e [Swagger público](https://pknfelps.github.io/GerenciamentoMecanicaInfraestrutura/) disponíveis. Candidato fase4-2026-12-27-rc1 com 43 operações; o aceite integrado anterior e as revisões de Hom abaixo permanecem históricos. Vínculo à release final pendente. |
 
 ### Evidências da revisão implantada em Hom (21/12/2026)
 
@@ -247,7 +247,7 @@ Revisão integrada [`254e5f1c526fd2a995ed7a867e4dc094ef58802c`](https://github.c
 
 Os artefatos de CI estavam disponíveis na conferência, com retenção até 20/03/2027. Os hashes foram conferidos e as cópias foram preservadas localmente. A vinculação à release definitiva e a preservação nela permanecem pendentes. O Gateway avaliado segue no mesmo deployment.
 
-[Modelo/checklist comuns](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/89ac6be7aa8e2ab5b0879ac2eb2869c9be5e7532/docs/documentacao/README.md). Links de Infraestrutura fixam o commit local conferido e dependem de sua publicação. A tarefa permanece em revisão enquanto faltarem os aceites da versão entregue.
+[Modelo/checklist comuns](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/0f52191e1b588bad1dd8178ad263c22d4039bada/docs/documentacao/README.md). Links de Infraestrutura fixam uma revisão publicada, conferida na auditoria documental da REQ-11-11. A tarefa permanece em revisão enquanto faltarem os aceites da versão entregue.
 
 ## Instrumentação dos fluxos HTTP
 
@@ -271,3 +271,8 @@ Cada mensagem processada gera um span Consumer em Mecanica.Inbox, com nome fixo 
 O span preserva messaging.message.id com o UUID técnico do SQS, message_id com o identificador do envelope, order_id e o resultado acknowledged/retry/failed/cancelled. Identificadores entram em logs/traces. Baggage, tracestate, atributos livres, conteúdo da mensagem e detalhes de exceção são sanitizados na exportação. As métricas conservam suas dimensões fechadas.
 
 As regressões cobrem o PollOnceAsync, o contexto válido/ausente/inválido, falha no ACK, retentativa, restauração do contexto ambiente e sanitização. A suíte completa usa o perfil SQS local e as dependências Docker documentadas acima. O aceite de correlação no New Relic real permanece para o próximo provisionamento de Hom.
+
+
+### Vínculos da documentação — REQ-11-11
+
+Na conferência de 27/12/2026, as referências comuns foram corrigidas para um commit publicado de Infraestrutura; o commit anterior retornava 404 no GitHub. A coleção nativa já está integrada e o Swagger público apresenta o candidato fase4-2026-12-27-rc1. A mudança é somente documental, sem novo build/teste/deploy da aplicação. Os relatórios e digests históricos acima continuam associados às revisões efetivamente testadas/implantadas; não comprovam um rollout do código atual. Releases e aceites da versão final permanecem pendentes. [Checklist e auditoria](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/0f52191e1b588bad1dd8178ad263c22d4039bada/docs/documentacao/checklist-artefatos.md).
