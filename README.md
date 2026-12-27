@@ -225,12 +225,27 @@ Os comandos `--compensate-quote <order_id> <lock_operation_id>`, `--replace-char
 
 | Evidência da entrega | Estado |
 | --- | --- |
-| Release/tag/commit integrado | Pendente de publicação da versão entregue. |
-| Testes/cobertura preservados | Execução local identificada no registro; falta preservar os relatórios vinculados à release entregue. |
-| OpenAPI da release | Geração local conferida; falta preservar o artefato da revisão publicada. |
-| Deploy Hom | Pendente SHA integrado/testado, digest, ambiente, execução/tentativa e rollout da entrega. |
-| BDD pelo Gateway / identidade AWS | Cenários de Hom continuam pendentes do ambiente provisionado; mocks locais não os aprovam. |
-| Postman/Swagger | Pendentes das REQ-11-09/REQ-11-10. |
+| Release/tag/commit integrado | Release definitiva pendente. A revisão implantada em Hom está identificada abaixo. |
+| Testes/cobertura preservados | [Relatório da CI em Hom](https://github.com/pknfelps/GerenciamentoMecanicaPagamento/actions/runs/50695818815/artifacts/17394745473) conferido. Preservação na release definitiva pendente. |
+| OpenAPI da release | [Contratos da revisão testada](https://github.com/pknfelps/GerenciamentoMecanicaPagamento/actions/runs/50695818815/artifacts/17393862633) conferidos, com SHA-256 igual ao da definição de Hom. Vínculo à release definitiva pendente. |
+| Deploy Hom | Deploy e rollout de [Pagamento](https://github.com/pknfelps/GerenciamentoMecanicaPagamento/actions/runs/50836215575/attempts/1) confirmados em Hom. SHA e digest detalhados abaixo. |
+| BDD pelo Gateway / identidade AWS | [BDD integrado em Hom](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/actions/runs/50944499614) aprovado, assim como o fluxo Postman com webhook real (REQ-11-09) e os acessos de runtime próprios e negados (REQ-09-15). Resta a prova negativa com role OIDC de deploy. |
+| Postman/Swagger | Coleção central validada em Hom pela REQ-11-09. Pendentes a integração da correção do layout nativo e o Swagger da release (REQ-11-10). |
+
+### Evidências da revisão implantada em Hom (21/12/2026)
+
+Revisão integrada [`254e5f1c526fd2a995ed7a867e4dc094ef58802c`](https://github.com/pknfelps/GerenciamentoMecanicaPagamento/commit/254e5f1c526fd2a995ed7a867e4dc094ef58802c) e revisão testada `2bf36ec8c731fc02988686efb41af1425ea6374b`. A [CI do PR #20](https://github.com/pknfelps/GerenciamentoMecanicaPagamento/actions/runs/50695818815/attempts/1) foi aprovada com Quality Gate, build, testes, manifestos e publicação do OpenAPI. Os registros originais de deploy correspondem aos SHAs e digests dos workloads conferidos em Hom em 22/12/2026.
+
+| Componente | Testes aprovados | Cobertura de linhas |
+| --- | ---: | ---: |
+| Pagamento | 318, zero falhos/ignorados | 3143/3633 (86,51%) |
+
+- [Artefato de testes e cobertura](https://github.com/pknfelps/GerenciamentoMecanicaPagamento/actions/runs/50695818815/artifacts/17394745473), SHA-256 do ZIP `cf144d987dd0c2ed944e995b4a77807bde5823aae63ce41277d63ec91a7227bb`.
+- [Artefato OpenAPI](https://github.com/pknfelps/GerenciamentoMecanicaPagamento/actions/runs/50695818815/artifacts/17393862633), SHA-256 do ZIP `b7c697c94476e946784e258d552aa8a21c62112c75898f575eef334318064ec9`. Os documentos OpenAPI 3.0.4 correspondem aos hashes e às rotas avaliadas pelo Gateway.
+  - Pagamento: 4 operações, SHA-256 `791d078b7eca6a190c5628461c4a033d709950f5ae05c0e9d01277ea708d9694`.
+- Pagamento: [registro do deploy](https://github.com/pknfelps/GerenciamentoMecanicaPagamento/actions/runs/50836215575/artifacts/17452667060), imagem `sha256:85a4f725a2dba99b6ccb381dcb6a335b1b3dc32fa87e7845751713e7ec07db36`, rollout verificado e réplica atual pronta (1/1).
+
+Os artefatos de CI estavam disponíveis na conferência, com retenção até 20/03/2027. Os hashes foram conferidos e as cópias foram preservadas localmente. A vinculação à release definitiva e a preservação nela permanecem pendentes. O Gateway avaliado segue no mesmo deployment.
 
 [Modelo/checklist comuns](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/89ac6be7aa8e2ab5b0879ac2eb2869c9be5e7532/docs/documentacao/README.md). Links de Infraestrutura fixam o commit local conferido e dependem de sua publicação. A tarefa permanece em revisão enquanto faltarem os aceites da versão entregue.
 
