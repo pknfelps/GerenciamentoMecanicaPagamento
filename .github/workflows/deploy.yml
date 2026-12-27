@@ -1,16 +1,27 @@
 name: Deploy
+run-name: ${{ inputs.operation_id && format('cycle:{0}:{1}', inputs.operation_id, inputs.operation_step) || github.workflow }}
 
 on:
   push:
     branches: [develop, main]
   workflow_dispatch:
     inputs:
+      expected_revision:
+        type: string
+        default: ''
+        description: Frozen repository SHA supplied by the coordinating operation
+      operation_id:
+        type: string
+        default: ''
+      operation_step:
+        type: string
+        default: ''
       operation:
         description: Deploy or validate namespace access (validation only in develop/hom)
         type: choice
         required: true
         default: deploy
-        options: [deploy, validate-access]
+        options: [deploy, validate-access, provision-resources]
       environment:
         description: Target environment (develop to hom, main to prd)
         type: choice
@@ -27,14 +38,25 @@ permissions:
   id-token: write
 
 jobs:
-  deploy:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' &&
-        ((github.ref == 'refs/heads/develop' && vars.DEPLOY_AUTO_HOM == 'true') ||
-         (github.ref == 'refs/heads/main' && vars.DEPLOY_AUTO_PRD == 'true')))
-    uses: pknfelps/GerenciamentoMecanicaInfraestrutura/.github/workflows/reusable-service-deploy.yml@b118a5024d2414499f917d911e09ce181565ad4b
+  lease:
+    uses: pknfelps/GerenciamentoMecanicaInfraestrutura/.github/workflows/reusable-operation-lease.yml@323b16ce6f38fd887b4ac03371915ed783024504
+    permissions:
+      contents: read
+      id-token: write
     with:
+      environment: ${{ inputs.environment || (github.ref_name == 'develop' && 'hom' || 'prd') }}
+      component: pagamento
+      operation: ${{ inputs.operation == 'provision-resources' && 'provision' || 'deploy' }}
+      environment_lock: ${{ inputs.environment_lock || '' }}
+      expected_revision: ${{ inputs.expected_revision || '' }}
+    if: "${{ (inputs.operation || 'deploy') != 'validate-access' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' &&\n  ((github.ref == 'refs/heads/develop' && vars.DEPLOY_AUTO_HOM == 'true') ||\n   (github.ref == 'refs/heads/main' && vars.DEPLOY_AUTO_PRD == 'true')))) }}"
+  deploy:
+    needs: [lease]
+    if: >-
+      always() && !cancelled() && ((inputs.operation == 'validate-access') || needs.lease.result == 'success') && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' &&   ((github.ref == 'refs/heads/develop' && vars.DEPLOY_AUTO_HOM == 'true') ||    (github.ref == 'refs/heads/main' && vars.DEPLOY_AUTO_PRD == 'true'))))
+    uses: pknfelps/GerenciamentoMecanicaInfraestrutura/.github/workflows/reusable-service-deploy.yml@323b16ce6f38fd887b4ac03371915ed783024504
+    with:
+      expected_revision: ${{ inputs.expected_revision || '' }}
       operation: ${{ inputs.operation || 'deploy' }}
       environment: ${{ inputs.environment || (github.ref == 'refs/heads/develop' && 'hom' || 'prd') }}
       ecr_repository: mecanica/pagamento
@@ -44,4 +66,21 @@ jobs:
       namespace: pagamento
       deployment: pagamento
       container: pagamento
-      environment_lock: ${{ inputs.environment_lock || '' }}
+      environment_lock: ${{ needs.lease.outputs.receipt || '' }}
+
+  release:
+    needs:
+    - lease
+    - deploy
+    if: ${{ always() && needs.lease.outputs.owned_receipt != '' && (needs.deploy.result == 'success') }}
+    uses: pknfelps/GerenciamentoMecanicaInfraestrutura/.github/workflows/reusable-operation-lease.yml@323b16ce6f38fd887b4ac03371915ed783024504
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      environment: ${{ inputs.environment || (github.ref_name == 'develop' && 'hom' || 'prd') }}
+      component: pagamento
+      operation: ${{ inputs.operation == 'provision-resources' && 'provision' || 'deploy' }}
+      command: release
+      environment_lock: ${{ needs.lease.outputs.owned_receipt }}
+      expected_revision: ${{ inputs.expected_revision || '' }}
