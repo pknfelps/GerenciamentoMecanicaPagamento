@@ -5,6 +5,12 @@ on:
     branches: [develop, main]
   workflow_dispatch:
     inputs:
+      operation:
+        description: Deploy or validate namespace access (validation only in develop/hom)
+        type: choice
+        required: true
+        default: deploy
+        options: [deploy, validate-access]
       environment:
         description: Target environment (develop to hom, main to prd)
         type: choice
@@ -27,8 +33,9 @@ jobs:
       (github.event_name == 'push' &&
         ((github.ref == 'refs/heads/develop' && vars.DEPLOY_AUTO_HOM == 'true') ||
          (github.ref == 'refs/heads/main' && vars.DEPLOY_AUTO_PRD == 'true')))
-    uses: pknfelps/GerenciamentoMecanicaInfraestrutura/.github/workflows/reusable-service-deploy.yml@1dc4f1aba35ce56386d4ac7b9171e3c081440724
+    uses: pknfelps/GerenciamentoMecanicaInfraestrutura/.github/workflows/reusable-service-deploy.yml@7a41ad94b9e6273ad3822dc07ba274074f63040b
     with:
+      operation: ${{ inputs.operation || 'deploy' }}
       environment: ${{ inputs.environment || (github.ref == 'refs/heads/develop' && 'hom' || 'prd') }}
       ecr_repository: mecanica/pagamento
       openapi_component: pagamento
