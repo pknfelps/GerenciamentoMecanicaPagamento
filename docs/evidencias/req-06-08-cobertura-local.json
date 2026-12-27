@@ -1,0 +1,105 @@
+{
+  "component": "pagamento",
+  "repository": "pknfelps/GerenciamentoMecanicaPagamento",
+  "testedRevision": "b87f240f3e8092346738ac24d868ecc91b76e4c8",
+  "sourceTree": "1d9ec2f42055b87ca5bf8e410cfe5152f5336eca",
+  "asset": "coverage-pagamento-b87f240f3e8092346738ac24d868ecc91b76e4c8.zip",
+  "sha256": "9633999257c5676536e530c35785fe617197600e65557c462ffed58c2d70d538",
+  "bytes": 431222,
+  "entries": 15,
+  "profiles": [
+    {
+      "repository": "pknfelps/GerenciamentoMecanicaPagamento",
+      "testedRevision": "b87f240f3e8092346738ac24d868ecc91b76e4c8",
+      "sourceTree": "1d9ec2f42055b87ca5bf8e410cfe5152f5336eca",
+      "component": "pagamento",
+      "profile": "standard-CI-no-filter",
+      "scope": "local full test suite; no CI or deployed revision claim",
+      "assembly": "GerenciamentoMecanicaPagamento",
+      "sdk": "10.0.402",
+      "collector": "18.8.0",
+      "coverageConfiguration": "coverage.config.xml",
+      "startedFromCleanTrackedCheckout": true,
+      "tests": [
+        {
+          "file": "felip_DESKTOP-MPSPDMS_2026-12-27_13_37_57_net10.0.trx",
+          "assemblies": [
+            "gerenciamentomecanicapagamento.tests.dll"
+          ],
+          "counters": {
+            "total": 337,
+            "executed": 337,
+            "passed": 337,
+            "failed": 0,
+            "error": 0,
+            "timeout": 0,
+            "aborted": 0,
+            "inconclusive": 0,
+            "passedButRunAborted": 0,
+            "notRunnable": 0,
+            "notExecuted": 0,
+            "disconnected": 0,
+            "warning": 0,
+            "completed": 0,
+            "inProgress": 0,
+            "pending": 0
+          }
+        }
+      ],
+      "totalPassed": 337,
+      "linesCovered": 3206,
+      "linesValid": 3696,
+      "coveragePercent": 86.74,
+      "completedAtUtc": "2026-12-27T16:39:34.391565+00:00",
+      "result": "passed"
+    },
+    {
+      "repository": "pknfelps/GerenciamentoMecanicaPagamento",
+      "testedRevision": "b87f240f3e8092346738ac24d868ecc91b76e4c8",
+      "sourceTree": "1d9ec2f42055b87ca5bf8e410cfe5152f5336eca",
+      "component": "pagamento",
+      "profile": "supplemental-saga-and-wiremock",
+      "scope": "local full test suite; no CI or deployed revision claim",
+      "assembly": "GerenciamentoMecanicaPagamento",
+      "sdk": "10.0.402",
+      "collector": "18.8.0",
+      "coverageConfiguration": "coverage.config.xml",
+      "startedFromCleanTrackedCheckout": true,
+      "tests": [
+        {
+          "file": "felip_DESKTOP-MPSPDMS_2026-12-27_13_41_28_net10.0.trx",
+          "assemblies": [
+            "gerenciamentomecanicapagamento.tests.dll"
+          ],
+          "counters": {
+            "total": 344,
+            "executed": 344,
+            "passed": 344,
+            "failed": 0,
+            "error": 0,
+            "timeout": 0,
+            "aborted": 0,
+            "inconclusive": 0,
+            "passedButRunAborted": 0,
+            "notRunnable": 0,
+            "notExecuted": 0,
+            "disconnected": 0,
+            "warning": 0,
+            "completed": 0,
+            "inProgress": 0,
+            "pending": 0
+          }
+        }
+      ],
+      "totalPassed": 344,
+      "linesCovered": 3206,
+      "linesValid": 3696,
+      "coveragePercent": 86.74,
+      "completedAtUtc": "2026-12-27T16:43:29.243120+00:00",
+      "result": "passed"
+    }
+  ],
+  "kind": "prepared-local-not-published",
+  "openApiProductionInputsMatch": true,
+  "openApiSourceRevision": "b603ad0702626e8c7891b85c3bd7c77e28d5f762"
+}
