@@ -18,6 +18,8 @@
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.8" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="../Shared/MessagingTraceSanitizer.cs" Link="Observability/MessagingTraceSanitizer.cs" />
+    <Compile Include="../Shared/InboxTelemetry.cs" Link="Observability/InboxTelemetry.cs" />
     <Compile Include="../Shared/OutboxTelemetry.cs" Link="Observability/OutboxTelemetry.cs" />
     <Compile Include="../Shared/OperationSignals.cs" Link="Observability/OperationSignals.cs" />
     <Compile Include="../Shared/ServiceTelemetry.cs" Link="Observability/ServiceTelemetry.cs" />
