@@ -290,3 +290,7 @@ Na conferência de 27/12/2026, as referências comuns foram corrigidas para um c
 ## Validação manual do isolamento de deploy
 
 O workflow existente oferece `operation: validate-access` para conferir a role real no namespace próprio e a negação nos demais, usando dry-run no servidor. Somente disparo manual em `develop/hom`; o padrão continua `deploy`. [Preparação, ordem de integração e aceite pendente em Hom](docs/evidencias/req-09-02-workflows.md).
+
+## Gates de prontidão da subida
+
+Os contratos da REQ-09-12 distinguem base, dados, aplicações e entrada pública e bloqueiam o avanço diante de dependência incompleta ou de outra revisão. [Alterações deste proprietário, integração e aceite em Hom](docs/evidencias/req-09-12-prontidao.md).
