@@ -1,3 +1,4 @@
+using GerenciamentoMecanica.GatewayTesting;
 using GerenciamentoMecanicaPagamento.Application;
 using GerenciamentoMecanicaPagamento.Domain;
 using GerenciamentoMecanicaPagamento.Endpoints;
@@ -290,7 +291,7 @@ public sealed class PaymentDetailsEndpointTests : DynamoDbLocalTests
         builder.Configuration["Jwt:Audience"] = Audience;
         builder.Configuration["Jwt:Key"] = Key;
         builder.Configuration["WorkloadIdentity:ReviewerTokenFile"] = reviewerPath;
-        builder.Services.AddCustomerAuthorization(builder.Configuration);
+        builder.Services.AddCustomerAuthorization();
         builder.Services.AddWorkloadAuthorization();
         builder.Services.AddHttpClient(TokenReviewer.ClientName).ConfigurePrimaryHttpMessageHandler(() =>
             new WorkloadAuthorizationTests.ReviewEndpoint(serviceToken, caller, reviewScenario));
@@ -302,6 +303,7 @@ public sealed class PaymentDetailsEndpointTests : DynamoDbLocalTests
         builder.Services.AddSingleton<TimeProvider>(clock);
         builder.Services.AddScoped<PaymentDetailsReader>();
         var app = builder.Build();
+        app.UseGatewayTestListener();
         app.UseAuthentication();
         app.UseAuthorization();
         app.MapPaymentDetails();

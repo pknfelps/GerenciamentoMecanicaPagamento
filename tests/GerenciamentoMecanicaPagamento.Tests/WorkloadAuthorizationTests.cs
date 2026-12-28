@@ -1,3 +1,5 @@
+using GerenciamentoMecanica.Authentication;
+using GerenciamentoMecanica.GatewayTesting;
 using GerenciamentoMecanicaPagamento.Infrastructure.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
@@ -58,14 +60,18 @@ public sealed class WorkloadAuthorizationTests
             builder.WebHost.UseTestServer();
             builder.Configuration["WorkloadIdentity:ReviewerTokenFile"] = reviewerTokenFile;
             builder.Services.AddWorkloadAuthorization();
+            builder.Services.AddGatewayUserIdentity();
             builder.Services.AddHttpClient(TokenReviewer.ClientName).ConfigurePrimaryHttpMessageHandler(() => review);
             await using var app = builder.Build();
+            app.UseGatewayTestListener();
             app.UseAuthentication();
             app.UseAuthorization();
             app.MapMethods("/Orders/id/payment-details", ["GET"], () => "authorized").RequireAuthorization(WorkloadAuthorization.PaymentDetailsRead);
             await app.StartAsync();
 
             using var client = app.GetTestClient();
+            client.BaseAddress = new Uri("https://localhost:8443");
+            client.SetGatewayUser("Mechanic", Guid.Parse("d6221a66-8114-4d0b-b088-397b8d0d5393"));
             using var request = new HttpRequestMessage(new HttpMethod(method), path);
             if (token is not null)
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
