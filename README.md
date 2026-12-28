@@ -18,7 +18,7 @@ O serviço é proprietário das [cinco tabelas e quatro índices](terraform/dyna
 | Pagamento → Catálogo e Estoque | `GET /internal/reservations/{order_id}`, HTTPS interno, audiência `mecanica:catalogo-estoque`; reserva bloqueada com a operação da mensagem. |
 | Pagamento ↔ Mercado Pago | Adaptador Orders de QR dinâmico, consulta/cancelamento/devolução; notificação assinada em `/webhooks/mercado-pago`. |
 
-As [chamadas internas](src/GerenciamentoMecanicaPagamento/Infrastructure/OrderCustomerHttpAccess.cs) exigem URL base HTTPS e arquivo absoluto de token. `InternalTls__CaFile` fornece a CA interna, com validação do hostname. OS/Atendimento e a leitura da reserva têm timeout de dois segundos. O JWT do usuário não substitui ServiceAccount. A API valida o JWT e a correspondência dos cabeçalhos de identidade quando enviados pelo Gateway.
+As [chamadas internas](src/GerenciamentoMecanicaPagamento/Infrastructure/OrderCustomerHttpAccess.cs) exigem URL base HTTPS e arquivo absoluto de token. `InternalTls__CaFile` fornece a CA interna, com validação do hostname. OS/Atendimento e a leitura da reserva têm timeout de dois segundos. O JWT do usuário não substitui ServiceAccount. O Gateway/Authorizer valida o JWT e sobrescreve o contexto. A API recebe UUID/papel somente no listener HTTP/8080 protegido; HTTPS/8443 não aceita cabeçalhos de usuário como autenticação.
 
 ### Orçamento, cobrança e pagamento
 
@@ -70,7 +70,7 @@ python tests/GerenciamentoMecanicaPagamento.Tests/LocalVerification/verify.py
 if ($LASTEXITCODE -ne 0) { throw 'Falha no ensaio local de Pagamento.' }
 ```
 
-O ensaio é um teste de integração manual e está no projeto de testes, para que a análise SonarQube o classifique como código de teste. O HTTP do DynamoDB Local é limitado ao endereço literal 127.0.0.1 e usa credenciais fictícias. O [ensaio local](tests/GerenciamentoMecanicaPagamento.Tests/LocalVerification/verify.py) cria DynamoDB Local **3.3.2** descartável, cinco tabelas/quatro índices e uma proposta `AWAITING_DECISION`, versão 1, R$ 20,00/BRL. Sobe o host real de Pagamento em HTTP loopback/porta dinâmica e referências HTTPS simuladas de OS/Atendimento, com CA temporária e validação TLS. O cadastro ativo/titularidade são fixtures; não certificam TokenReview ou serviços reais. Não emite cobrança nem avança Saga.
+O ensaio é um teste de integração manual e está no projeto de testes, para que a análise SonarQube o classifique como código de teste. O HTTP do DynamoDB Local é limitado ao endereço literal 127.0.0.1 e usa credenciais fictícias. O [ensaio local](tests/GerenciamentoMecanicaPagamento.Tests/LocalVerification/verify.py) cria DynamoDB Local **3.3.2** descartável, cinco tabelas/quatro índices e uma proposta `AWAITING_DECISION`, versão 1, R$ 20,00/BRL. Sobe o host real de Pagamento em HTTP/127.0.0.1:8080 e referências HTTPS simuladas de OS/Atendimento, com CA temporária e validação TLS. O cadastro ativo/titularidade são fixtures; não certificam TokenReview ou serviços reais. Não emite cobrança nem avança Saga.
 
 Para verificar a validação do endereço do emulador, execute:
 
@@ -78,18 +78,17 @@ Para verificar a validação do endereço do emulador, execute:
 python -B -m unittest discover -s tests/GerenciamentoMecanicaPagamento.Tests/LocalVerification -p 'test_*.py' -v
 ```
 
-Resultado esperado: código de saída zero, índice `QuoteDecisionWait` com projeção KEYS_ONLY e uma versão aguardando decisão, probes startup/live/ready **200/Healthy**, consulta financeira com Customer **200**, orçamento versão 1/total 20/BRL e mesma consulta sem Bearer **401**. O script encerra host/referências/container e remove CA, chave privada e tokens temporários ao terminar, preservando `artifacts/local-payment/verification.json` e `host.log` fora do Git.
+Resultado esperado: código de saída zero, índice `QuoteDecisionWait` com projeção KEYS_ONLY e uma versão aguardando decisão, probes startup/live/ready **200/Healthy**, consulta financeira com Customer **200**, orçamento versão 1/total 20/BRL e mesma consulta sem contexto do Gateway **401**. O script encerra host/referências/container e remove CA, chave privada e tokens temporários ao terminar, preservando `artifacts/local-payment/verification.json` e `host.log` fora do Git.
 
 Para consultar manualmente, use `python tests/GerenciamentoMecanicaPagamento.Tests/LocalVerification/verify.py --serve`. Em outro terminal, na raiz do repositório:
 
 ```powershell
 $paymentDemo = Get-Content -Raw artifacts/local-payment/verification.json | ConvertFrom-Json
-$paymentToken = Get-Content -Raw $paymentDemo.customer_token_file
-$paymentHeaders = @{ Authorization="Bearer $paymentToken" }
+$paymentHeaders = Get-Content -Raw $paymentDemo.customer_context_file | ConvertFrom-Json -AsHashtable
 Invoke-RestMethod "$($paymentDemo.base_url)/Orders/22222222-2222-4222-8222-222222222222/payment-details" -Headers $paymentHeaders
 ```
 
-O token é sintético, fica somente no diretório temporário do ensaio e vale para o host local. `Ctrl+C` no terminal do ensaio encerra os recursos próprios. O endereço e o arquivo do token deixam de ser utilizáveis depois da limpeza. O orçamento foi inserido como fixture de leitura; para emitir/decidir/cobrar pela coreografia, execute as suítes abaixo.
+O contexto de Gateway é sintético e fica somente no diretório temporário do ensaio isolado em loopback. `Ctrl+C` no terminal do ensaio encerra os recursos próprios. O endereço e o arquivo do contexto deixam de ser utilizáveis depois da limpeza. O orçamento foi inserido como fixture de leitura; para emitir/decidir/cobrar pela coreografia, execute as suítes abaixo.
 
 | Configuração usada pelo host do ensaio | Valor/finalidade |
 | --- | --- |
@@ -98,12 +97,11 @@ O token é sintético, fica somente no diretório temporário do ensaio e vale p
 | `DynamoDb__Region` | `us-east-1`. |
 | `DynamoDb__QuotesTable`, `ChargesTable`, `OrderChargeStateTable`, `PaymentsTable`, `IntegrationEventsTable` | Nomes `mecanica-local-pagamento-*` das cinco tabelas criadas. Cada opção usa o prefixo `DynamoDb__`. |
 | `DynamoDb__ChargesByOrderIndex` | `ChargesByOrder`; o schema inclui também `OutboxWork`/`NotificationWork` e `QuoteDecisionWait` (nome fixo). |
-| `Jwt__Issuer`, `Jwt__Audience`, `Jwt__Key` | Issuer/audience `payment-local` e chave sintética do script, exclusivos do ensaio. |
 | `Orders__BaseUrl`, `Attendance__BaseUrl`, respectivos `ServiceAccountTokenFile` | HTTPS loopback e arquivo de token sintético aceito pelas referências simuladas. |
 | `InternalTls__CaFile` | CA temporária; mantém validação da cadeia e hostname. |
 | `Inbox__Enabled`, `Outbox__Enabled`, `Notifications__Enabled` | `false`; os workers não participam da consulta de leitura. |
 
-O script remove referências AWS/runtime/provedor herdadas **no ambiente do subprocesso**, antes de fornecer a configuração local. Em EKS, não use essas credenciais/endpoint/chave; o ConfigMap fornece referências e Pod Identity fornece o acesso. `Runtime__JwtSecretId` é lido na inicialização e deve apontar para o Secret JSON com `key`.
+O script remove referências AWS/runtime/provedor herdadas **no ambiente do subprocesso**, antes de fornecer a configuração local. Em EKS, o ConfigMap fornece referências e Pod Identity fornece acesso aos dados/Secrets próprios de Mercado Pago. O runtime não lê o Secret JWT; a validação do usuário fica no Gateway/Authorizer. O contexto manual do ensaio simula exclusivamente essa integração em loopback.
 
 ### Testar o provedor sem acesso ao Mercado Pago
 
@@ -298,3 +296,7 @@ Os contratos da REQ-09-12 distinguem base, dados, aplicações e entrada públic
 ## Coordenação do ciclo de ambiente
 
 A [preparação da REQ-08-10](docs/evidencias/req-08-10-coordenacao.md) integra as entradas proprietárias ao coordenador com revisão congelada e trava global. O aceite integrado fica para o próximo ciclo autorizado de Hom.
+
+## Autenticação por contexto do Gateway — REQ-03-22
+
+O runtime aceita um UUID e um papel reconhecido, únicos, somente no listener HTTP/8080 protegido pelo ingresso do NLB privado. HTTPS/8443 mantém ServiceAccount/TokenReview e não aceita os cabeçalhos como identidade de usuário. Autorizações Customer, titularidade, cadastro ativo e escopo do Compositor permanecem obrigatórias. [Contrato e validações locais](docs/evidencias/req-03-22-contexto-gateway.md). O aceite integrado fica para o próximo Hom autorizado.

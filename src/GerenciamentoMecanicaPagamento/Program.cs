@@ -61,8 +61,7 @@ if (!commandOnly || replaceCharge || cancelCharge || refundCharge)
 
 if (!commandOnly)
 {
-    await AwsRuntimeSecretStore.ConfigureJwtAsync(builder.Configuration);
-    builder.Services.AddCustomerAuthorization(builder.Configuration);
+    builder.Services.AddCustomerAuthorization();
     CatalogStockHttpReader.Register(builder.Services, builder.Configuration);
     MercadoPagoWebhookSecret.Register(builder.Services, builder.Configuration);
     builder.Services.AddScoped<PaymentDetailsReader>();

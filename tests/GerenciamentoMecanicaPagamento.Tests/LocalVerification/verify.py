@@ -1,10 +1,7 @@
 """Consulta financeira local: DynamoDB real; OS/Atendimento simulados em loopback."""
 import argparse
 from contextlib import ExitStack
-import base64
 from datetime import datetime, timezone
-import hashlib
-import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -23,7 +20,6 @@ from uuid import uuid4
 
 ORDER = '22222222-2222-4222-8222-222222222222'
 CUSTOMER = '11111111-1111-4111-8111-111111111111'
-KEY = 'payment-local-only-signing-key-at-least-32-characters'
 SERVICE_TOKEN = 'payment-local-synthetic-service-token'
 IMAGE = 'amazon/dynamodb-local:3.3.2'
 LOOPBACK = '127.0.0.1'
@@ -71,17 +67,6 @@ class References(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(payload)))
         self.end_headers()
         self.wfile.write(payload)
-
-
-def token():
-    def encode(value):
-        return base64.urlsafe_b64encode(json.dumps(value, separators=(',', ':')).encode()).decode().rstrip('=')
-    header = encode({'alg': 'HS256', 'typ': 'JWT'})
-    payload = encode({'sub': CUSTOMER, 'role': 'Customer', 'iss': 'payment-local', 'aud': 'payment-local',
-                      'exp': int(time.time()) + 3600})
-    unsigned = f'{header}.{payload}'
-    signature = base64.urlsafe_b64encode(hmac.new(KEY.encode(), unsigned.encode(), hashlib.sha256).digest()).decode().rstrip('=')
-    return f'{unsigned}.{signature}'
 
 
 def table(name, attributes, keys, indexes=()):
@@ -197,15 +182,14 @@ def start_references(directory, resources):
 def configure_host(env, names, endpoint, reference_url, cert, directory):
     service_token = directory / 'service-token'
     service_token.write_text(SERVICE_TOKEN, encoding='utf-8')
-    customer_token = directory / 'customer.jwt'
-    customer_token.write_text(token(), encoding='utf-8')
+    customer_context = directory / 'customer-context.json'
+    customer_context.write_text(json.dumps({'X-Mecanica-User-Id': CUSTOMER, 'X-Mecanica-User-Role': 'Customer'}), encoding='utf-8')
     env.update({f'DynamoDb__{key}': value for key, value in names.items()})
     env.update(AWS_ENDPOINT_URL_DYNAMODB=endpoint, DynamoDb__Region='us-east-1', DynamoDb__ChargesByOrderIndex='ChargesByOrder',
-               Jwt__Issuer='payment-local', Jwt__Audience='payment-local', Jwt__Key=KEY,
                Inbox__Enabled='false', Outbox__Enabled='false', Notifications__Enabled='false', Telemetry__Enabled='false',
                InternalTls__CaFile=str(cert), Orders__BaseUrl=reference_url, Attendance__BaseUrl=reference_url,
                Orders__ServiceAccountTokenFile=str(service_token), Attendance__ServiceAccountTokenFile=str(service_token))
-    return customer_token
+    return customer_context
 
 
 def stop_host(host):
@@ -220,8 +204,8 @@ def stop_host(host):
 
 def start_host(repo, dll, output, env, resources):
     with socket.socket() as port_socket:
-        port_socket.bind((LOOPBACK, 0))
-        port = port_socket.getsockname()[1]
+        port_socket.bind((LOOPBACK, 8080))
+        port = 8080
     base_url = f'http://127.0.0.1:{port}'
     log = resources.enter_context((output / 'host.log').open('w', encoding='utf-8'))
     host = subprocess.Popen(['dotnet', str(dll), '--urls', base_url], cwd=repo, env=env, stdout=log,
@@ -234,8 +218,8 @@ def start_host(repo, dll, output, env, resources):
 def http_client(base_url):
     opener = build_opener(ProxyHandler({}))
 
-    def get(path, bearer=None):
-        request = Request(base_url + path, headers={'Authorization': 'Bearer ' + bearer} if bearer else {})
+    def get(path, context=None):
+        request = Request(base_url + path, headers=context or {})
         try:
             with opener.open(request, timeout=5) as response:
                 return response.status, response.read().decode()
@@ -266,10 +250,10 @@ def verify_probes(get, checks):
             raise RuntimeError(f'Probe {probe} não aprovada: {status}.')
 
 
-def verify_financial_query(get, customer_token, checks):
+def verify_financial_query(get, customer_context, checks):
     path = f'/Orders/{ORDER}/payment-details'
     unauthenticated = get(path)[0]
-    authenticated, body = get(path, customer_token.read_text())
+    authenticated, body = get(path, json.loads(customer_context.read_text()))
     if unauthenticated != 401 or authenticated != 200:
         raise RuntimeError('Consulta financeira não apresentou os status esperados.')
     quote = json.loads(body)['quote']
@@ -293,13 +277,13 @@ def run_verification(repo, dll, output, report, serve, resources):
     names = seed_database(aws)
     verify_quote_wait_index(aws, names, report['checks'])
     reference_url, cert = start_references(directory, resources)
-    customer_token = configure_host(env, names, endpoint, reference_url, cert, directory)
+    customer_context = configure_host(env, names, endpoint, reference_url, cert, directory)
     host, base_url = start_host(repo, dll, output, env, resources)
     get = http_client(base_url)
     wait_for_host(host, get)
     verify_probes(get, report['checks'])
-    verify_financial_query(get, customer_token, report['checks'])
-    report.update(result='passed', base_url=base_url, customer_token_file=str(customer_token))
+    verify_financial_query(get, customer_context, report['checks'])
+    report.update(result='passed', base_url=base_url, customer_context_file=str(customer_context))
     write_report(output, report)
     print(json.dumps({'result': 'passed', 'health': 200, 'financial_query': 200, 'total': 20, 'currency': 'BRL',
                       'base_url': base_url, 'report': str(output / REPORT_NAME)}), flush=True)

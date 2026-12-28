@@ -40,4 +40,11 @@
     <Compile Include="../Shared/InboxTelemetryTests.cs" Link="Observability/InboxTelemetryTests.cs" />
     <Compile Include="../Shared/ServiceTelemetryTests.cs" Link="Observability/ServiceTelemetryTests.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/GatewayTestListener.cs" Link="Authentication/GatewayTestListener.cs" />
+    <Compile Include="../Shared/GatewayUserIdentityTests.cs" Link="Authentication/GatewayUserIdentityTests.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.23.0" />
+  </ItemGroup>
 </Project>

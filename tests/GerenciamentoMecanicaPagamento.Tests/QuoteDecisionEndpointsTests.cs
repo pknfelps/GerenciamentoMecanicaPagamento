@@ -1,3 +1,4 @@
+using GerenciamentoMecanica.GatewayTesting;
 using Amazon.DynamoDBv2.Model;
 using GerenciamentoMecanicaPagamento.Application;
 using GerenciamentoMecanicaPagamento.Domain;
@@ -157,11 +158,12 @@ public sealed class QuoteDecisionEndpointsTests : DynamoDbLocalTests
             ["Jwt:Audience"] = Audience,
             ["Jwt:Key"] = Key
         });
-        builder.Services.AddCustomerAuthorization(builder.Configuration);
+        builder.Services.AddCustomerAuthorization();
         builder.Services.AddSingleton(quotes);
         builder.Services.AddSingleton<TimeProvider>(clock);
         builder.Services.AddSingleton<IOrderCustomerAccess>(new CustomerAccess(order, customer, failure));
         var app = builder.Build();
+        app.UseGatewayTestListener();
         app.UseAuthentication();
         app.UseAuthorization();
         app.MapQuoteDecisions();

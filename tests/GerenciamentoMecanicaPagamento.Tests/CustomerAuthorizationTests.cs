@@ -1,3 +1,4 @@
+using GerenciamentoMecanica.GatewayTesting;
 using GerenciamentoMecanicaPagamento.Infrastructure.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
@@ -20,8 +21,8 @@ public sealed class CustomerAuthorizationTests
 
     [TestCase("Customer", "Customer", HttpStatusCode.OK)]
     [TestCase("Mechanic", "Mechanic", HttpStatusCode.Forbidden)]
-    [TestCase("Mechanic", "Customer", HttpStatusCode.Unauthorized)]
-    [TestCase(null, "Customer", HttpStatusCode.Unauthorized)]
+    [TestCase("Mechanic", "Customer", HttpStatusCode.OK)]
+    [TestCase(null, "Customer", HttpStatusCode.OK)]
     public async Task CustomerRouteUsesTheVerifiedUserContext(string? jwtRole, string headerRole, HttpStatusCode expected)
     {
         var builder = WebApplication.CreateBuilder();
@@ -32,9 +33,10 @@ public sealed class CustomerAuthorizationTests
             ["Jwt:Audience"] = Audience,
             ["Jwt:Key"] = Key
         });
-        builder.Services.AddCustomerAuthorization(builder.Configuration);
+        builder.Services.AddCustomerAuthorization();
         builder.Services.AddWorkloadAuthorization();
         await using var app = builder.Build();
+        app.UseGatewayTestListener();
         app.UseAuthentication();
         app.UseAuthorization();
         app.MapGet("/customer", (ClaimsPrincipal user) => user.FindFirst(ClaimTypes.NameIdentifier)!.Value)

@@ -16,9 +16,6 @@ configMapGenerator:
     behavior: merge
     literals:
       - ASPNETCORE_ENVIRONMENT=Production
-      - Runtime__JwtSecretId=/mecanica/prd/base/jwt
-      - Jwt__Issuer=mecanica-prd-auth
-      - Jwt__Audience=mecanica-prd-api
       - DynamoDb__QuotesTable=mecanica-prd-pagamento-quotes
       - DynamoDb__ChargesTable=mecanica-prd-pagamento-charges
       - DynamoDb__OrderChargeStateTable=mecanica-prd-pagamento-order-charge-state
