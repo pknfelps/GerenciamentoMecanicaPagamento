@@ -54,7 +54,7 @@ jobs:
     needs: [lease]
     if: >-
       always() && !cancelled() && ((inputs.operation == 'validate-access') || needs.lease.result == 'success') && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' &&   ((github.ref == 'refs/heads/develop' && vars.DEPLOY_AUTO_HOM == 'true') ||    (github.ref == 'refs/heads/main' && vars.DEPLOY_AUTO_PRD == 'true'))))
-    uses: pknfelps/GerenciamentoMecanicaInfraestrutura/.github/workflows/reusable-service-deploy.yml@323b16ce6f38fd887b4ac03371915ed783024504
+    uses: pknfelps/GerenciamentoMecanicaInfraestrutura/.github/workflows/reusable-service-deploy.yml@7c6d6fed721bf51b51b0d9d8376f2b8d99da0744
     with:
       expected_revision: ${{ inputs.expected_revision || '' }}
       operation: ${{ inputs.operation || 'deploy' }}
