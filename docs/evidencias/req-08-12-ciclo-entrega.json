@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 1,
+  "requirement": "REQ-08-12",
+  "repository": "pknfelps/GerenciamentoMecanicaPagamento",
+  "candidateAtPreparation": "7f355d40e7afdf0f3576fddab742a13fffe2daf8",
+  "finalTagTarget": null,
+  "finalVersion": null,
+  "deployments": [
+    {
+      "component": "pagamento",
+      "repository": "pknfelps/GerenciamentoMecanicaPagamento",
+      "commit": "fb59f65b86a895d598a8dba8ace26c54dc85dae6",
+      "deployment": "pagamento/pagamento",
+      "imageDigest": "sha256:73dbfbbff530685fbbfb7467d3d3a8a31f02ff5c388ab122927b5872cecffba6",
+      "deploymentRevision": "2",
+      "workflowRun": "https://github.com/pknfelps/GerenciamentoMecanicaPagamento/actions/runs/52601660520/attempts/1",
+      "ci": {
+        "run": "https://github.com/pknfelps/GerenciamentoMecanicaPagamento/actions/runs/52410924781/attempts/2",
+        "testedCommit": "76ac773ee9b1342d1914a8bd2ece0bedfc9a591b",
+        "pullRequest": 32,
+        "coverageReport": "https://github.com/pknfelps/GerenciamentoMecanicaPagamento/actions/runs/52410924781/artifacts/18099715058",
+        "lineCoverage": 86.92,
+        "testsPassed": 355,
+        "qualityGate": "passed"
+      },
+      "rollout": "verified"
+    }
+  ],
+  "coverage": {
+    "component": "pagamento",
+    "repository": "pknfelps/GerenciamentoMecanicaPagamento",
+    "testedRevision": "946cca5d06ba5d97238c7b12bf248737d4efccfb",
+    "sourceTree": "79b06ce7f6207a7ff8249ddde5d924543d479ae5",
+    "candidateRevision": "fb59f65b86a895d598a8dba8ace26c54dc85dae6",
+    "candidateTree": "b5e6751b52bbf3644c399d7f26f77ed160a7e69a",
+    "coverageInputsEqual": true,
+    "changedPathsOutsideCoverageInputs": [
+      ".github/workflows/deploy.yml",
+      "docs/evidencias/req-09-02-workflows.md"
+    ],
+    "sourceArtifact": {
+      "artifactId": 18054917107,
+      "name": "coverage-946cca5d06ba5d97238c7b12bf248737d4efccfb",
+      "runId": 52307287075,
+      "attempt": 1,
+      "sha256": "65485b5137a8deab835b949b6a8cc08fc4ece49a98f9dffddc541cdcf2203ef9",
+      "bytes": 209933,
+      "url": "https://github.com/pknfelps/GerenciamentoMecanicaPagamento/actions/runs/52307287075/artifacts/18054917107",
+      "retrievedEarlierAndRevalidatedLocally": true
+    },
+    "profiles": [
+      {
+        "component": "pagamento",
+        "directory": "standard",
+        "assembly": "GerenciamentoMecanicaPagamento",
+        "kind": "archived-original-CI",
+        "linesCovered": 3164,
+        "linesValid": 3639,
+        "coveragePercent": 86.95,
+        "testsPassed": 355,
+        "suiteTestsPassed": 355
+      }
+    ],
+    "kind": "prepared-from-archived-ci-not-published",
+    "asset": "coverage-pagamento-946cca5d06ba5d97238c7b12bf248737d4efccfb.zip",
+    "sha256": "6dda63ac7e9121721d2e05bbb670e7847b9786ef5904d5dde91336e9a2279ede",
+    "bytes": 430689,
+    "entries": 11
+  },
+  "coverageInputCorrespondence": {
+    "component": "pagamento",
+    "coverageTestedRevision": "946cca5d06ba5d97238c7b12bf248737d4efccfb",
+    "previouslyComparedCandidate": "fb59f65b86a895d598a8dba8ace26c54dc85dae6",
+    "candidateAtPreparation": "7f355d40e7afdf0f3576fddab742a13fffe2daf8",
+    "additionalChangedPaths": [
+      "README.md",
+      "docs/evidencias/req-06-08-cobertura-atual.json",
+      "docs/evidencias/req-06-08-cobertura-atual.md"
+    ],
+    "coverageInputsStillEqual": true
+  },
+  "cycleAsset": {
+    "file": "evidence-hom-cycle-2026-12-31.zip",
+    "sha256": "3a83dffc1e8bfca037c212fa509d5e99bec2ee4c380d7bd4d253f79067054d5e",
+    "bytes": 71076,
+    "entries": 64,
+    "repository": "pknfelps/GerenciamentoMecanicaInfraestrutura",
+    "kind": "cycle",
+    "localPath": "artifacts/req-08-12/release-assets/evidence-hom-cycle-2026-12-31.zip",
+    "releaseUrl": null,
+    "downloadUrl": null,
+    "publication": "pending-authorization"
+  },
+  "publication": "pending-authorization",
+  "releaseUrl": null,
+  "bddRun": "https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/actions/runs/52976524093",
+  "cycleReportDocument": {
+    "url": "https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/152c4faa58f69d7be21559b6a168848a7f6d51fc/docs/evidencias/req-08-12.md",
+    "commit": "152c4faa58f69d7be21559b6a168848a7f6d51fc",
+    "availability": "local-commit-awaiting-push-and-integration",
+    "notAReleaseUrl": true
+  },
+  "remoteAcceptanceRepeated": false,
+  "remoteRepetitionWaived": true,
+  "deliveryAsset": {
+    "file": "evidence-pagamento-hom-2026-12-31.zip",
+    "sha256": "f995df9ba8901d36f23b8552d80edd06cd7d50ea5b8de2f8a436f00922fecd30",
+    "bytes": 4099,
+    "entries": 6,
+    "repository": "pknfelps/GerenciamentoMecanicaPagamento",
+    "kind": "service-delivery",
+    "localPath": "artifacts/req-08-12/release-assets/evidence-pagamento-hom-2026-12-31.zip",
+    "releaseUrl": null,
+    "downloadUrl": null,
+    "publication": "pending-authorization"
+  },
+  "coverageAsset": {
+    "file": "coverage-pagamento-946cca5d06ba5d97238c7b12bf248737d4efccfb.zip",
+    "sha256": "6dda63ac7e9121721d2e05bbb670e7847b9786ef5904d5dde91336e9a2279ede",
+    "bytes": 430689,
+    "repository": "pknfelps/GerenciamentoMecanicaPagamento",
+    "kind": "coverage",
+    "localPath": "artifacts/req-06-08/release-assets/coverage-pagamento-946cca5d06ba5d97238c7b12bf248737d4efccfb.zip",
+    "releaseUrl": null,
+    "downloadUrl": null,
+    "publication": "pending-authorization"
+  }
+}
