@@ -310,3 +310,7 @@ A [preparação da REQ-08-10](docs/evidencias/req-08-10-coordenacao.md) integra 
 ## Autenticação por contexto do Gateway — REQ-03-22
 
 O runtime aceita um UUID e um papel reconhecido, únicos, somente no listener HTTP/8080 protegido pelo ingresso do NLB privado. HTTPS/8443 mantém ServiceAccount/TokenReview e não aceita os cabeçalhos como identidade de usuário. Autorizações Customer, titularidade, cadastro ativo e escopo do Compositor permanecem obrigatórias. [Contrato e validações locais](docs/evidencias/req-03-22-contexto-gateway.md). O aceite integrado fica para o próximo Hom autorizado.
+
+### Anexos do ciclo de entrega — REQ-08-12
+
+[Deploy/CI, SHAs, digests e anexos preparados](docs/evidencias/req-08-12-ciclo-entrega.md) · [Manifesto e publicação pendente](docs/evidencias/req-08-12-ciclo-entrega.json). Evidências históricas de Hom preservadas; links definitivos de release serão preenchidos após autorização/publicação.
