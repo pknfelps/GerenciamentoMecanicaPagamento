@@ -1,0 +1,41 @@
+{
+  "component": "pagamento",
+  "repository": "pknfelps/GerenciamentoMecanicaPagamento",
+  "testedRevision": "946cca5d06ba5d97238c7b12bf248737d4efccfb",
+  "sourceTree": "79b06ce7f6207a7ff8249ddde5d924543d479ae5",
+  "candidateRevision": "fb59f65b86a895d598a8dba8ace26c54dc85dae6",
+  "candidateTree": "b5e6751b52bbf3644c399d7f26f77ed160a7e69a",
+  "coverageInputsEqual": true,
+  "changedPathsOutsideCoverageInputs": [
+    ".github/workflows/deploy.yml",
+    "docs/evidencias/req-09-02-workflows.md"
+  ],
+  "sourceArtifact": {
+    "artifactId": 18054917107,
+    "name": "coverage-946cca5d06ba5d97238c7b12bf248737d4efccfb",
+    "runId": 52307287075,
+    "attempt": 1,
+    "sha256": "65485b5137a8deab835b949b6a8cc08fc4ece49a98f9dffddc541cdcf2203ef9",
+    "bytes": 209933,
+    "url": "https://github.com/pknfelps/GerenciamentoMecanicaPagamento/actions/runs/52307287075/artifacts/18054917107",
+    "retrievedEarlierAndRevalidatedLocally": true
+  },
+  "profiles": [
+    {
+      "component": "pagamento",
+      "directory": "standard",
+      "assembly": "GerenciamentoMecanicaPagamento",
+      "kind": "archived-original-CI",
+      "linesCovered": 3164,
+      "linesValid": 3639,
+      "coveragePercent": 86.95,
+      "testsPassed": 355,
+      "suiteTestsPassed": 355
+    }
+  ],
+  "kind": "prepared-from-archived-ci-not-published",
+  "asset": "coverage-pagamento-946cca5d06ba5d97238c7b12bf248737d4efccfb.zip",
+  "sha256": "6dda63ac7e9121721d2e05bbb670e7847b9786ef5904d5dde91336e9a2279ede",
+  "bytes": 430689,
+  "entries": 11
+}

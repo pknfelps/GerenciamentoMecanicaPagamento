@@ -247,7 +247,17 @@ Os artefatos de CI estavam disponíveis na conferência, com retenção até 20/
 
 [Modelo/checklist comuns](https://github.com/pknfelps/GerenciamentoMecanicaInfraestrutura/blob/0f52191e1b588bad1dd8178ad263c22d4039bada/docs/documentacao/README.md). Links de Infraestrutura fixam uma revisão publicada, conferida na auditoria documental da REQ-11-11. A tarefa permanece em revisão enquanto faltarem os aceites da versão entregue.
 
-### Cobertura atual por revisão — REQ-06-08
+### Pacote de cobertura conferido — REQ-06-08
+
+SHA efetivamente testado pela CI: `946cca5d06ba5d97238c7b12bf248737d4efccfb`. Candidato conferido nesta preparação: `fb59f65b86a895d598a8dba8ace26c54dc85dae6`. São revisões distintas: a comparação Git confirmou igualdade de todos os arquivos de produção, testes, projetos/dependências, filtros e demais entradas rastreadas, com exceção dos caminhos explicitamente fora da coleta listados no manifesto. As diferenças atuais são somente o pin de deploy/validação de acesso da REQ-09-02 e sua documentação; não foi alegada igualdade da árvore Git inteira.
+
+| Componente | Testes aprovados | Linhas Cobertura | Cobertura |
+| --- | ---: | ---: | ---: |
+| Pagamento | 355 | 3164/3639 | 86.95% |
+
+[Relatórios/proveniência](docs/evidencias/req-06-08-cobertura-atual.md) · [Manifesto](docs/evidencias/req-06-08-cobertura-atual.json) · [Artefato original da CI](https://github.com/pknfelps/GerenciamentoMecanicaPagamento/actions/runs/52307287075/artifacts/18054917107). ZIP local `coverage-pagamento-946cca5d06ba5d97238c7b12bf248737d4efccfb.zip`, SHA-256 `6dda63ac7e9121721d2e05bbb670e7847b9786ef5904d5dde91336e9a2279ede`; anexo na release e URL definitiva pendentes. Validação desta rodada é local sobre relatórios preservados, sem nova execução de testes da aplicação, CI, deploy ou Hom.
+
+### Coleta local histórica — REQ-06-08 (27/12/2026)
 
 Coleta local completa em 27/12/2026 no SHA `b87f240f3e8092346738ac24d868ecc91b76e4c8`, antes desta alteração documental. SDK 10.0.402, dotnet-coverage 18.8.0 e Docker local; sem filtro de testes, sem falhas ou ignorados. Não é evidência de uma nova execução de CI ou deploy de Hom.
 
